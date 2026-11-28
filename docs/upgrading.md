@@ -939,9 +939,10 @@ The new values `auth.userInfoUri`, `auth.groups.*` (`claim`, `prefix`,
 (`authorizationEndpoint`, `tokenEndpoint`, `scopes`) set the OIDC provider
 and the names of its groups, e.g., for LS Login (see [LS Login and other
 providers](deployment.md#ls-login-and-other-providers)). They are empty by
-default, which leaves tesk-api's defaults (ELIXIR AAI), as before. All
-of them but `auth.swaggerOauth.*` no longer exist since [Access control of
-tesk-api 2.1.0](#access-control-of-tesk-api-210). Also:
+default, which leaves tesk-api's defaults (ELIXIR AAI), as before.
+`auth.userInfoUri` and `auth.groups.*` no longer exist since [Access
+control of tesk-api 2.1.0](#access-control-of-tesk-api-210);
+`auth.swaggerOauth.*` is still read. Also:
 
 - `auth.envBaseGroup` and `auth.envSubgroup` are no longer passed on when
   they are empty or null, so that tesk-api's defaults apply (before, they

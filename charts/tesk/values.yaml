@@ -330,7 +330,8 @@ auth:
 
 # Authorisation, with `auth.mode: auth` only (with noauth, the chart fails
 # on `decisionService.url` and ignores the other values): a decision
-# service (OpenID AuthZEN, e.g., tes-authz) decides who may create tasks; every caller gets, lists and cancels only the tasks it created,
+# service (OpenID AuthZEN, e.g., tes-authz) decides who may create
+# tasks; every caller gets, lists and cancels only the tasks it created,
 # unless `operations` lets the decision service decide these too. Needs
 # tesk-api 2.1.0 or later; see the deployment guide (docs/deployment.md,
 # "Authentication and authorisation")

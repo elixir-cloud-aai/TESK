@@ -4345,6 +4345,50 @@ def test_removed_keys_own_links() -> None:
     assert "upgrading/#access-control-of-tesk-api-210" in error.value.stderr
 
 
+def test_removed_keys_mixed_links() -> None:
+    """With a removed value without a section, the heading links the renames."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(
+            "--set",
+            "host_name=x",
+            "--set-json",
+            'auth.tokenClients={"enabled": true}',
+        )
+    assert "upgrading/#resource-names-from-the-release-name" in error.value.stderr
+    assert "upgrading/#access-control-of-tesk-api-210" in error.value.stderr
+
+
+def test_auth_number_too_large_key(tmp_path: Path) -> None:
+    """A client ID too large to be exact is named by its full key.
+
+    Args:
+        tmp_path: A directory for the values files.
+    """
+    path = tmp_path / "clients.yaml"
+    path.write_text(
+        "auth:\n"
+        "  issuers:\n"
+        "    - url: https://login.example.org/oidc/\n"
+        "      audiences: [portal]\n"
+        "    - url: https://login.example.net/oidc/\n"
+        "      serviceClients:\n"
+        "        - clientId: gw\n"
+        "        - clientId: 12345678901234567890\n"
+        "          allowAnyAudience: true\n"
+    )
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(
+            "--skip-schema-validation",
+            "--values",
+            auth_values_file(tmp_path, {}),
+            "--values",
+            str(path),
+        )
+    assert "auth.issuers[1].serviceClients[1].clientId is a number too large" in (
+        error.value.stderr
+    )
+
+
 @pytest.mark.parametrize(
     ("value", "label"),
     [("tes--", "tes"), ("TESK", "TESK"), ("a_b.c", "a_b.c")],
