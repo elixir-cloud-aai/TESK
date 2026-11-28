@@ -404,195 +404,182 @@ local or trusted networks, as anyone who reaches the API can run tasks in
 the cluster. With `auth.mode: auth`, the API requires an OIDC access
 token (`Authorization: Bearer`) for every endpoint except
 `GET /service-info`, which stays public unless `auth.serviceInfoPublic` is
-`false` (tesk-api 1.2.0 or later), the API description
-(`GET /v3/api-docs`, and `/v2/api-docs`, which serves the same OpenAPI 3
-description in tesk-api 2.0.0), and the [Swagger UI](#swagger-ui) if it
-is on. tesk-api validates tokens at the user info endpoint of the OIDC
-provider (`auth.userInfoUri`) and authorises users by their groups in a
-claim of the user info, following a group model of nested groups
-(`auth.groups.*`, `auth.envBaseGroup`, `auth.envSubgroup`), or by a claim
-(see [Authorisation by a claim](#authorisation-by-a-claim)); tokens of
-allow-listed services can be checked without the user info (see [Tokens
-of services](#tokens-of-services)). Values left empty use tesk-api's
-defaults, which are those of ELIXIR AAI (`login.elixir-czech.org`, the
-provider before LS Login); for any other provider, set them as in [LS Login
-and other providers](#ls-login-and-other-providers). See the [tesk-api
-section](tesk-api/index.md), in particular [Access
-control](tesk-api/access-control.md), for the group model.
+`false`, the API description (`GET /v3/api-docs`, and `/v2/api-docs`,
+which serves the same OpenAPI 3 description), and the [Swagger
+UI](#swagger-ui) if it is on.
+
+`auth.mode: auth` needs tesk-api 2.1.0 or later (`tesk.image.tag`; with an
+older version, the chart fails: keep chart 0.4.0 for tesk-api 2.0.0) and
+two things, without which the chart fails:
+
+- **Issuers** (`auth.issuers`): the OIDC providers whose JWT access tokens
+  ([RFC 9068](https://datatracker.ietf.org/doc/html/rfc9068)) tesk-api
+  accepts. tesk-api checks every token itself, against the keys of its
+  issuer (signature, issuer, audience, type `at+jwt`, expiry and age), and
+  no longer sends tokens to the provider's user info endpoint to validate
+  them.
+- **A decision service** (`authz.decisionService.url`): an [OpenID AuthZEN
+  1.0](https://openid.net/specs/authorization-api-1_0.html) Access
+  Evaluation endpoint, e.g.,
+  [tes-authz](https://github.com/elixir-cloud-aai/tes-authz), which decides
+  who may create tasks. tesk-api asks it for every task that a caller
+  creates; without an answer in time, creating a task fails (`503`), never
+  open.
+
+There is no group model any more: every caller, user or service, gets,
+lists and cancels only the tasks that it created, unless you let the
+decision service decide these too (`authz.operations`, see
+[Further operations](#further-operations)). Tasks created before tesk-api
+2.1.0 belong to nobody (see
+[Upgrading](upgrading.md#access-control-of-tesk-api-210)). See [Access
+control](tesk-api/access-control.md) in the docs of tesk-api for the
+checks and rules, and [Configuration](configuration.md#authentication-auth)
+for all values.
 
 ### LS Login and other providers
 
-For LS Login, set the user info endpoint and the form of the group names
-that LS Login releases in the claim `eduperson_entitlement`:
-`urn:geant:lifescience-ri.eu:group:<group>#aai.lifescience-ri.eu`. Here,
-`<group>` is the short name of the virtual organisation, then the full name
-of the group in it, with `:` between the levels (e.g., `my-vo:tesk:my-team`).
-For the Swagger UI's login, also set its endpoints. All endpoints are in LS
-Login's [discovery
+For [LS Login](https://lifescience-ri.eu/ls-login/), with a portal and the
+Swagger UI through which users get tokens, a gateway that calls TESK with
+tokens of its own, and a decision service that decides by the
+entitlements of the users. The Swagger UI's endpoints are in LS Login's
+[discovery
 document](https://login.aai.lifescience-ri.eu/oidc/.well-known/openid-configuration):
 
 ```yaml
 auth:
   mode: auth
-  userInfoUri: https://login.aai.lifescience-ri.eu/oidc/userinfo
-  groups:
-    claim: eduperson_entitlement
-    prefix: "urn:geant:lifescience-ri.eu:group:"
-    suffix: "#aai.lifescience-ri.eu"
-  # The environment group of this deployment, without prefix and suffix:
-  # its team groups are below it (e.g., my-vo:tesk:my-team), and its
-  # admins in my-vo:tesk:ADMIN
-  envBaseGroup: my-vo:tesk
+  issuers:
+    # Exactly as in the tokens' iss, with the trailing slash
+    - url: https://login.aai.lifescience-ri.eu/oidc/
+      # Client IDs of the front ends through which users get tokens
+      audiences: [my-portal, my-swagger-ui]
+      # Clients whose own tokens (client credentials grant) are accepted
+      serviceClients:
+        - clientId: my-gateway
   swaggerOauth:
     authorizationEndpoint: https://login.aai.lifescience-ri.eu/oidc/authorize
     tokenEndpoint: https://login.aai.lifescience-ri.eu/oidc/token
+authz:
+  decisionService:
+    url: https://tes-authz.example.org/access/v1/evaluation
 ```
 
-Quote the prefix and the suffix, as YAML reads a value that starts with `#`
-as a comment. LS Login releases a group only to services that the group is
-assigned to, and only to clients with the scope `eduperson_entitlement`:
-check the claim in the user info of a test user. Assign the environment
-group itself (`my-vo:tesk`), its team groups and the `ADMIN` groups to the
-service's resource in Perun: users need the environment group in the claim
-and a team group below it to create and cancel tasks (see [Endpoint
-permissions](tesk-api/access-control.md#endpoint-permissions)). Give the
-group names as they appear in the claim, where LS Login URL-encodes them
-(e.g., `%20` for a space), as tesk-api compares them as plain text. For
-access without the group model, see [Authorisation by a
-claim](#authorisation-by-a-claim).
+A user's token is accepted if its `aud` is or contains one of the
+issuer's `audiences`: register your front ends at the provider so that
+their tokens for TESK carry their client IDs as audience (LS Login does by
+default). The decision service gets the caller's claims listed in
+`authz.decisionService.claims` (by default `eduperson_entitlement`), from
+the token or else from the issuer's user info endpoint; LS Login releases
+entitlements there only to clients with the scope `eduperson_entitlement`,
+so your front ends need that scope when they get tokens for users. The
+policy of the decision service then decides, e.g., that members of a group
+named in `eduperson_entitlement` may create tasks; see the docs of
+[tes-authz](https://github.com/elixir-cloud-aai/tes-authz) for its
+policies.
 
-`auth.envBaseGroup` is the full name of the environment group; if it is
-empty, tesk-api makes it up from `auth.groups.parentGroup` and
-`auth.envSubgroup` (`<parentGroup>:<envSubgroup>`); the notes of `helm
-install` warn if `auth.groups.parentGroup` is set while `auth.envBaseGroup`
-replaces it. `auth.groups.adminSubgroup` renames the admin subgroups
-(default `ADMIN`). The chart doesn't set tesk-api's delimiter of the group
-levels, as tesk-api recognises team groups by `:` whatever it is.
+The defaults of tesk-api fit LS Login's tokens: signed with `RS256` (or
+`ES256`; other asymmetric algorithms with `auth.algorithms`), with the
+header type `at+jwt` (`auth.requireAccessTokenType: false` for providers
+that don't set it), and with the client ID in `client_id`
+(`auth.issuers[].clientClaim`, e.g., `azp` for other providers). The same
+settings work for other providers: list each issuer whose tokens you
+accept, exactly as in its tokens' `iss` (tesk-api compares it exactly, also
+the trailing `/`). The keys and the user info endpoint come from the
+issuer's discovery document (`<issuer>/.well-known/openid-configuration`),
+unless you set `jwksUri` and `userinfoUri`. All URLs must be `https://`
+(plain `http://` only to `localhost`, `127.0.0.1` or `[::1]`, e.g., for a
+sidecar), as whoever controls them can sign tokens or decisions.
 
 The Swagger UI offers the scopes of `auth.swaggerOauth.scopes`, a
 comma-separated list of `<scope>:<description>`; by default, those of
-tesk-api: `openid`, the groups claim (`auth.groups.claim`), `profile` and
-`email`. The same settings work for other providers: their discovery
-document (`<issuer>/.well-known/openid-configuration`) has the endpoints, and
-their docs say how they name groups.
+tesk-api. To let users log in from the Swagger UI, register a public OIDC
+client (without a secret; implicit grant, or authorisation code if your
+provider allows it for public clients) with your provider, put its ID into
+`auth.clientId` (in `secrets.yaml`) and list it in the issuer's
+`audiences`. `auth.clientSecret` is deprecated: tesk-api ignores it (see
+[Upgrading](upgrading.md#swagger-ui-client-secret-deprecated)).
 
-### Authorisation by a claim
+### Decision service
 
-Providers whose groups don't fit that model (e.g., LS Login without the
-group structure) can authorise users by a claim of the user info instead
-(tesk-api 1.2.0 or later). It is off by default, and needs `auth.mode:
-auth`:
+tesk-api asks the decision service (`authz.decisionService.url`) once for
+every task that a caller creates, with the caller's issuer, subject,
+client ID, scopes and the claims of `authz.decisionService.claims`, and a
+summary of the task (name, tags, resources, images, and the URLs of inputs
+and outputs without credentials or queries; never commands, environments
+or input contents), and creates the task only if it allows it. The
+caller's token is never sent to it. Run it next to TESK, e.g., tes-authz
+in the same namespace: a later version of the chart can run tes-authz as
+a sidecar of tesk-api. Until then, deploy it yourself and set its URL.
 
-```yaml
-auth:
-  mode: auth
-  claim:
-    enabled: true
-    name: eduperson_entitlement
-    values:
-      - urn:geant:example.org:group:tesk#example.org
+If the decision service requires a credential, put it into a Secret in the
+release's namespace and name it in `authz.decisionService.credentialSecret`
+(the chart doesn't create it): the chart mounts its key `key` (by default
+`credential`) as a file into the API's container, and tesk-api sends it as
+`Authorization: Bearer <credential>` to the decision service. tesk-api
+reads the file for every request, so you can rotate the Secret in place.
+
+```bash
+kubectl create secret generic tesk-authz-credential --namespace tesk \
+  --from-file=credential=./decision-service-credential.txt
 ```
 
-Users with one of the values in the claim may create tasks, which belong to
-them only, without a team, and list, get and cancel their own tasks; group
-rules still apply first. Their tokens must come from a client that the
-provider allows to release the claim; without it, requests are refused
-(`403 Forbidden`). The chart fails if the setting is on without a name or
-without values, as tesk-api wouldn't start; values are compared exactly and
-mustn't contain commas.
+```yaml
+authz:
+  decisionService:
+    url: https://tes-authz.example.org/access/v1/evaluation
+    credentialSecret:
+      name: tesk-authz-credential
+```
 
-Everyone who has one of the values can run any image with any command on
-the cluster. Choose a claim and values that an administrator grants per
-user and users can't set themselves, e.g., an entitlement of your
-community, not a value that every account has. See [Authorisation
-without groups][claim-docs] in the docs of tesk-api for the rules and their
-security implications.
+`authz.decisionService.timeoutSeconds` (1 to 60, tesk-api's default 2) is
+the time that a decision may take. With `auth.mode: noauth`, the chart
+fails if `authz.decisionService.url` is set, as tesk-api doesn't start with
+a decision service but without authentication, and ignores the other
+values of `authz`.
 
-[claim-docs]: tesk-api/access-control.md#authorisation-without-groups
+### Further operations
 
-To let users log in from the Swagger UI, register a public OIDC client
-(without a secret; implicit grant, or authorisation code if your provider
-allows it for public clients) with your provider and put its ID into
-`auth.clientId` (in `secrets.yaml`). `auth.clientSecret` is deprecated:
-tesk-api 1.2.0 and later ignore it (see
-[Upgrading](upgrading.md#swagger-ui-client-secret-deprecated)).
+By default, the decision service decides only who may create tasks, and
+every caller gets, lists and cancels only its own tasks. `authz.operations`
+lets it decide getting, listing and cancelling too, each on its own; it
+must include `create`. Its policy then decides alone, and may allow more
+(e.g., an admin view) or less than the owner rule. `authz.failure` sets per
+operation what a failed decision does: `closed` (`503`, the default) or,
+for `get`, `list` and `cancel`, `open` (the owner rule, never more):
+
+```yaml
+authz:
+  operations: [create, list]
+  failure:
+    list: open
+```
+
+See [Access control](tesk-api/access-control.md) in the docs of tesk-api
+for the requests and the answers that the decision service must give.
 
 ### Tokens of services
 
 Gateways and other services call TESK with access tokens of their own,
 obtained with the OAuth 2.0 client credentials grant (e.g., a TES gateway
-in front of several TES instances). Such tokens have no user, so the user
-info endpoint may refuse them and releases no groups. With
-`auth.tokenClients`, tesk-api accepts the access tokens of the clients that
-you list, each at its own audiences, without the user info (tesk-api 2.1.0
-or later; off by default, and needs `auth.mode: auth`):
+in front of several TES instances). List such clients under their issuer,
+in `auth.issuers[].serviceClients` (see [LS Login and other
+providers](#ls-login-and-other-providers)). A token is a listed client's
+own if both its client claim (`client_id`) and its `sub` are the client's
+ID, and its `aud` is or contains the client's **own** ID: register each
+service client at your provider so that its tokens for TESK name its own
+client ID as audience. A token that the client got for another service,
+or a token of one listed client for another, is then refused. Tokens of
+users obtained through a listed client are users' tokens and need one of
+the issuer's `audiences`.
 
-```yaml
-auth:
-  mode: auth
-  tokenClients:
-    enabled: true
-    # Compared exactly with the claim iss of the tokens
-    issuer: https://login.example.org/oidc/
-    # Client ID to the client's settings
-    clients:
-      my-gateway:
-        # The token's aud must be or contain one of them
-        audiences: [https://tes.example.org]
-      my-smoke-tests:
-        audiences: [https://tes.example.org, tesk-smoke-tests]
-```
+A listed client is a caller like any user: whether it may create tasks is
+up to the decision service, which gets its client ID, and it gets, lists
+and cancels only the tasks that it created. A gateway that runs tasks for
+its users runs all of them as its client, and decides itself which of its
+users may see and cancel which task.
 
-tesk-api checks a bearer token that is a JWT itself first: its signature
-against the keys of the issuer (from `auth.tokenClients.jwksUri`, or by
-default from the issuer's discovery document,
-`<issuer>/.well-known/openid-configuration`), the issuer, the expiry, the
-audience (one of the client's `audiences` in `auth.tokenClients.clients`),
-the type `at+jwt` in the header (RFC 9068; `auth.tokenClients.requireAtJwt:
-false` turns this off for providers that don't set it), the client ID in
-the claim `auth.tokenClients.claim` (default `client_id`; some providers
-use `azp`), and that the claim `sub` is the client ID too, as in tokens of
-the client credentials grant (RFC 9068). If all hold, the request is the
-client's: it may create tasks, and list, get and cancel the tasks it
-created; no group rules apply. Other tokens (not a JWT, of another issuer,
-of a client that isn't listed, or with another `sub`, such as tokens of
-users obtained through a listed client) go to the user info endpoint as
-before, so users' tokens keep working. For providers whose client tokens
-have another `sub` (e.g., the ID of a service account user), set
-`auth.tokenClients.requireClientSubject: false`; then tokens of users
-obtained through a listed client count as the client's too, so list only
-clients that users can't log in with. The chart fails if the setting is on
-without an issuer, without a client, with a client without `audiences`
-(unless it has `allowAnyAudience: true`), with both, with a blank audience
-or a blank or duplicate client ID (after trimming), or with an `auth.mode`
-other than `auth`; the issuer and the JWKS URI must be HTTPS URLs. Quote
-client IDs and audiences that YAML reads as numbers or booleans (e.g.,
-`"012345":`, `"1e3":`, `"yes":`): Helm turns such keys into other text
-(`5349`, `1000`, `true`) before the chart sees them, so that another client
-ID would be listed. The chart passes the clients on as one JSON object
-(`TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENTS`), which tesk-api reads
-from 2.1.0 on: with an older image (`tesk.image.tag` as a version number,
-by default the chart's `appVersion`), the chart fails, as tesk-api 2.0.0
-reads the clients in another form and doesn't start, and earlier versions
-ignore the setting. The form of chart 0.4.0 (one shared `audience` and
-`clients` as a list) fails with a hint, except for its defaults; see
-[Upgrading](upgrading.md#audiences-per-client-of-tokenclients).
-
-Every holder of a listed client's credentials can run any image with any
-command on the cluster: list only clients that you trust, such as your own
-gateway, and keep their secrets as safe as an admin's login. Whoever
-controls the issuer's discovery document or keys can sign tokens for a
-listed client, which is why the chart accepts only HTTPS URLs for them.
-Give each client `audiences` that the provider puts into its tokens for
-this deployment only (e.g., its URL), so that tokens which the same client
-gets for other services are refused; providers such as LS Login let you
-configure the audience per client. Each client is checked against its own
-audiences only: listing an audience for one client doesn't make other
-clients' tokens for it valid, so a gateway's tokens aren't accepted at the
-audience of, e.g., a client for smoke tests.
-
-`allowAnyAudience: true` instead of `audiences` (opt-in, `false` by
-default) accepts the client's tokens whatever their `aud`. It is meant for
+`allowAnyAudience: true` on a service client (opt-in, `false` by default)
+accepts the client's own tokens whatever their `aud`. It is meant for
 testing, and for setting up a federation while the audiences at the
 identity provider are still being sorted out, e.g., if you don't run the
 provider yourself and every change to a client's registration takes a
@@ -600,43 +587,18 @@ request and a wait. Its risk: every token that the issuer issues to that
 client ID is accepted, also tokens meant for other services, so a token
 that leaks from another service, or that another service that this client
 calls replays, can run tasks here until it expires. tesk-api logs a warning
-at startup for each such client. In production, give every client
-`audiences`.
+at startup for each such client, and the notes of `helm install` and `helm
+upgrade` name them. In production, leave it off.
 
-To revoke a client, remove it from `auth.tokenClients.clients` and upgrade
-the release: tesk-api reads the clients at startup, so the old pod keeps
-accepting the client's tokens until the rollout has completed and the old
-pod is gone (`kubectl rollout status deployment/<prefix>-api`). Also
-disable the client or rotate its secret at the provider, so that it gets
-no new tokens; those it already has stay valid at other services that
-accept them until they expire. See [Access
-control](tesk-api/access-control.md) in the docs of tesk-api for the rules.
-
-### Tasks created before tesk-api 1.2.0
-
-tesk-api 1.2.0 records the creator of a task without loss, in labels other
-than those of earlier versions. With `auth.mode: auth`, tasks created by an
-earlier version therefore no longer belong to their creators, who can't
-list, get or cancel them any more. Either upgrade when no tasks run and the
-old ones are no longer needed, or, so that tesk-api also matches the old
-tasks to their creators for a transition after the upgrade, set:
-
-```yaml
-auth:
-  legacyUserLabels: true
-```
-
-While it is on, tesk-api filters lists of tasks itself rather than letting
-Kubernetes select them by creator, which takes longer the more tasks there
-are. Set it back to `false` once the old tasks are no longer needed (e.g.,
-after `tesk.taskTtlSeconds`). It is off by default (unset, so tesk-api's
-default applies) and has no effect with `auth.mode: noauth`. tesk-api
-before 1.2.0 ignores it; `helm install` and `helm upgrade` print a warning
-if it is on with such an image (`tesk.image.tag`). See
-[Creator labels][creator-labels] in the upgrade notes of tesk-api, also for
-how to list and delete the old tasks.
-
-[creator-labels]: tesk-api/upgrading.md
+Every holder of a listed client's credentials can use TESK as that client:
+list only clients that you trust, such as your own gateway, and keep their
+secrets as safe as an admin's login. To revoke a client, remove it from
+`serviceClients` and upgrade the release: tesk-api reads the clients at
+startup, so the old pod keeps accepting the client's tokens until the
+rollout has completed (`kubectl rollout status deployment/<prefix>-api`).
+Also disable the client or rotate its secret at the provider: tesk-api
+checks tokens locally, so tokens that the client already has stay valid
+until they expire.
 
 ## Swagger UI
 

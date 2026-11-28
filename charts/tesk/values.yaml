@@ -248,137 +248,76 @@ transfer:
   pvcName: transfer-pvc
 
 auth:
-  # `auth` requires OIDC access tokens; `noauth` leaves all endpoints open
+  # `auth` requires OIDC access tokens; `noauth` leaves all endpoints open.
+  # With `auth`, the chart needs tesk-api 2.1.0 or later (`tesk.image.tag`),
+  # at least one issuer (`issuers`) and a decision service
+  # (`authz.decisionService.url`), and fails without them; see the
+  # deployment guide (docs/deployment.md, "Authentication and
+  # authorisation"). The values of the group model of tesk-api 2.0.0 and
+  # earlier (`userInfoUri`, `groups`, `envBaseGroup`, `envSubgroup`,
+  # `legacyUserLabels`, `claim`, `tokenClients`) are gone and fail the
+  # installation, naming what replaces them (docs/upgrading.md)
   mode: noauth
-  # The OIDC provider and its group names. Empty values aren't passed on, so
-  # tesk-api's defaults apply: those of ELIXIR AAI (the provider before LS
-  # Login, at login.elixir-czech.org). For LS Login or another provider, set
-  # `userInfoUri`, `groups.prefix` and `groups.suffix`, and the endpoints of
-  # `swaggerOauth` if the Swagger UI is on; see the deployment guide
-  # (docs/deployment.md, "LS Login and other providers") for an example.
-  #
-  # User info endpoint of the provider, at which tesk-api validates tokens
-  # and reads the groups (or `claim`), e.g.,
-  # https://login.aai.lifescience-ri.eu/oidc/userinfo for LS Login
-  userInfoUri: ""
-  # Group model: users need a membership of the environment group of this
-  # deployment, and of a team group below it; see
-  # https://github.com/elixir-cloud-aai/tesk-api/blob/v1.2.0/docs/access-control.md#configuration
-  groups:
-    # Claim of the user info with the groups (tesk-api's default:
-    # eduperson_entitlement); the default scopes of the Swagger UI follow it
-    claim: ""
-    # Text before and after each group name in the claim (tesk-api's
-    # defaults: urn:geant:elixir-europe.org:group:elixir: and
-    # #perun.elixir-czech.cz), e.g., urn:geant:lifescience-ri.eu:group: and
-    # #aai.lifescience-ri.eu for LS Login
-    prefix: ""
-    suffix: ""
-    # Parent group of the environment group (tesk-api's default:
-    # GA4GH:GA4GH-CAP), with `envSubgroup` below it. Only used if
-    # `envBaseGroup` is empty, as that replaces both
-    parentGroup: ""
-    # Subgroup of the admins, below the environment group and below each
-    # team group (tesk-api's default: ADMIN)
-    adminSubgroup: ""
-  # The environment group: `envBaseGroup` is its full name (without prefix
-  # and suffix) and replaces `groups.parentGroup` and `envSubgroup`, which
-  # make it up as `<parentGroup>:<envSubgroup>` only if `envBaseGroup` is
-  # empty
-  envSubgroup: CSC
-  envBaseGroup: ECP_CLN
+  # The issuers (OIDC providers) whose JWT access tokens (RFC 9068) tesk-api
+  # accepts, which it checks itself against their keys. Each needs `url`
+  # and `audiences`, or `serviceClients`, or both. Only with mode auth (the
+  # chart fails on issuers with noauth). E.g., for LS Login:
+  #   - url: https://login.aai.lifescience-ri.eu/oidc/
+  #     audiences: [my-portal-client-id]
+  #     serviceClients:
+  #       - clientId: my-gateway
+  # Per issuer:
+  # - `url`: the issuer, exactly as in the tokens' `iss` (also the trailing
+  #   slash); https, or http to localhost only (as for all URLs here)
+  # - `audiences`: client IDs of the front ends (e.g., a portal, the Swagger
+  #   UI) through which users get tokens for this TESK: a user's token needs
+  #   one of them in its `aud`
+  # - `serviceClients`: clients whose own tokens (client credentials grant)
+  #   are accepted, each with `clientId` and, opt-in for testing only,
+  #   `allowAnyAudience: true`; a client's token needs its own client ID in
+  #   `aud` otherwise
+  # - `jwksUri`, `userinfoUri`: the issuer's keys and user info endpoint
+  #   (which tesk-api asks for `authz.decisionService.claims` missing from
+  #   a token); empty uses those of its discovery document
+  # - `clientClaim`: the claim with a token's client ID; empty uses
+  #   tesk-api's default, client_id (some providers use azp)
+  # Quote IDs and audiences that YAML reads as numbers or booleans (e.g.,
+  # "012345", "yes")
+  issuers: []
+  # Accepted signature algorithms of the tokens (RS256, RS384, RS512, PS256,
+  # PS384, PS512, ES256, ES384, ES512); empty uses tesk-api's default
+  # (RS256, ES256)
+  algorithms: []
+  # Whether the tokens' header must have the type at+jwt (RFC 9068), so that
+  # ID tokens aren't accepted; false only for providers that don't set it.
+  # null uses tesk-api's default (true)
+  requireAccessTokenType: null
+  # Leeway for the times in the tokens (exp, nbf, iat), in seconds; null
+  # uses tesk-api's default (60)
+  clockSkewSeconds: null
+  # Age of a token (since iat) beyond which it is refused, whatever its exp,
+  # in seconds; null uses tesk-api's default (86400, a day)
+  maxTokenAgeSeconds: null
+  # Timeouts of the requests to the issuers (discovery, keys, user info),
+  # 1 to 60 seconds; null uses tesk-api's default (10)
+  timeoutSeconds: null
+  # How tesk-api validates tokens: `jwt` (the only one now); empty uses
+  # tesk-api's default (jwt)
+  tokenValidator: ""
   # With mode auth: true lets GET /service-info answer without a token, false
   # requires a valid token for it. Needs tesk-api 1.2.0 or later
   # (`tesk.image.tag`); earlier versions ignore this and keep the endpoint
   # public. No effect with mode noauth, where all endpoints are open.
   serviceInfoPublic: true
-  # With mode auth: true matches tasks created by tesk-api before 1.2.0 to
-  # their creators too, by the label in which these versions recorded the
-  # creator. tesk-api 1.2.0 records creators without loss in other labels,
-  # so these tasks only belong to their creators with this setting. Turn it
-  # on for a transition after the upgrade, and off again once the old tasks
-  # are no longer needed: while it is on, tesk-api filters lists of tasks
-  # itself. false (or null) leaves it unset, so tesk-api's default (off)
-  # applies. Needs tesk-api 1.2.0 or later; see
-  # https://github.com/elixir-cloud-aai/tesk-api/blob/v1.2.0/docs/upgrading.md
-  legacyUserLabels: false
-  # With mode auth: authorisation without groups, by a claim of the user info,
-  # for providers whose groups don't fit the group model above (e.g., LS
-  # Login). Off by default, and ignored with mode noauth. With `enabled:
-  # true`, users with one of `values` (compared exactly) in the claim `name`
-  # may run tasks and see their own; group rules still apply first. Everyone
-  # who has one of the values can run any image on the cluster: choose an
-  # entitlement that an administrator grants, not a value that every account
-  # has. Needs tesk-api 1.2.0 or later (`tesk.image.tag`); see
-  # https://github.com/elixir-cloud-aai/tesk-api/blob/v1.2.0/docs/access-control.md#authorisation-without-groups
-  claim:
-    enabled: false
-    # e.g., eduperson_entitlement
-    name: ""
-    # e.g., [urn:geant:example.org:group:tesk#example.org]; no commas
-    values: []
-  # With mode auth: access tokens of allow-listed clients, e.g., of a TES
-  # gateway that calls TESK with tokens of the client credentials grant.
-  # tesk-api checks such a JWT itself (signature against the issuer's keys,
-  # `iss`, `exp`, the audience, the client claim and `sub`): a listed client
-  # may run tasks and see its own, without the user info and without groups.
-  # Other tokens are checked at the user info endpoint as before. Off by
-  # default; with `enabled: true`, the chart needs `issuer`, `clients` (each
-  # with `audiences`, or `allowAnyAudience: true` for testing only, see
-  # below) and mode auth. Removed
-  # clients are refused only once the rollout of the new pod has completed.
-  # Everyone who holds the credentials of a listed client can run any image
-  # on the cluster. Needs tesk-api 2.1.0 or later (`tesk.image.tag`; chart
-  # 0.4.0 and tesk-api 2.0.0 had one shared `audience` and `clients` as a
-  # list, see docs/upgrading.md); see the deployment guide
-  # (docs/deployment.md, "Tokens of services")
-  tokenClients:
-    enabled: false
-    # Issuer of the tokens (an HTTPS URL), compared exactly with `iss`, e.g.,
-    # https://login.aai.lifescience-ri.eu/oidc/ for LS Login
-    issuer: ""
-    # JWKS URI of the issuer (an HTTPS URL); empty uses the one of its
-    # discovery document
-    jwksUri: ""
-    # Claim of the token with the client ID (RFC 9068: client_id; some
-    # providers use azp); empty uses tesk-api's default, client_id
-    claim: client_id
-    # The clients whose tokens are accepted: client ID (compared exactly) to
-    # the client's settings. `audiences`: the token's `aud` must be or
-    # contain one of them, e.g., the URL of this deployment, so that tokens
-    # that the client got for other services are refused; each client is
-    # checked against its own audiences only. `allowAnyAudience: true`
-    # instead (opt-in, off by default) accepts every token that the issuer
-    # issues to that client ID, whatever its `aud`, also tokens meant for
-    # other services, so a token leaked from or replayed by another service
-    # works here too: meant for testing and for setting up a federation while
-    # the client's audience at the provider is being sorted out; in
-    # production, list `audiences` (tesk-api logs a warning at startup for
-    # each such client). A client needs one of the two, not both. Quote
-    # client IDs and audiences that YAML reads as numbers or booleans (e.g.,
-    # "012345", "yes"): Helm turns such keys into other IDs (5349, true).
-    # E.g.:
-    #   my-gateway:
-    #     audiences: [https://tesk.example.org]
-    clients: {}
-    # Whether the token's header must have the type at+jwt (RFC 9068), so
-    # that ID tokens aren't accepted; null leaves tesk-api's default (true)
-    requireAtJwt: null
-    # Whether the token's `sub` must be the client ID, as in tokens of the
-    # client credentials grant (RFC 9068); tokens of users obtained through a
-    # listed client then go to the user info endpoint. false for providers
-    # whose client tokens have another `sub` (e.g., the ID of a service
-    # account user); then tokens of users obtained through a listed client
-    # count as the client's too. null leaves tesk-api's default (true)
-    requireClientSubject: null
   # The OIDC client of the Swagger UI (`clientId`): put it into a separate
-  # values file (secrets.yaml), not into this one. The Swagger UI is a public
-  # client, which needs no secret: `clientSecret` is deprecated, and
-  # ignored by tesk-api 1.2.0 and later; leave it unset
+  # values file (secrets.yaml), not into this one, and list it in the
+  # `audiences` of its issuer. The Swagger UI is a public client, which
+  # needs no secret: `clientSecret` is deprecated, and ignored by tesk-api
+  # 1.2.0 and later; leave it unset
   #
   # The provider's endpoints for the Swagger UI's client, and the scopes
   # that it offers; empty uses tesk-api's defaults (ELIXIR AAI's endpoints;
-  # openid, the groups claim, profile and email)
+  # openid, profile and email)
   swaggerOauth:
     # e.g., https://login.aai.lifescience-ri.eu/oidc/authorize
     authorizationEndpoint: ""
@@ -388,6 +327,46 @@ auth:
     # Comma-separated `<scope>:<description>` pairs, e.g.,
     # "openid:Standard openid,eduperson_entitlement:Access to groups membership"
     scopes: ""
+
+# Authorisation, with `auth.mode: auth` only (with noauth, the chart fails
+# on `decisionService.url` and ignores the other values): a
+# decision service (OpenID AuthZEN, e.g., tes-authz) decides who may create
+# tasks; every caller gets, lists and cancels only the tasks it created,
+# unless `operations` lets the decision service decide these too. Needs
+# tesk-api 2.1.0 or later; see the deployment guide (docs/deployment.md,
+# "Authentication and authorisation")
+authz:
+  decisionService:
+    # The decision service's AuthZEN evaluation endpoint, e.g.,
+    # https://authz.example.org/access/v1/evaluation (https, or http to
+    # localhost only). Required with mode auth (the chart fails without
+    # it); not allowed with noauth
+    url: ""
+    # How long a decision may take, 1 to 60 seconds; without one in time,
+    # creating a task gives 503. null uses tesk-api's default (2)
+    timeoutSeconds: null
+    # The caller's claims that the decision service gets, from the token or
+    # else from the issuer's user info endpoint (on create only), e.g., the
+    # entitlements that a policy checks; empty sends none
+    claims:
+      - eduperson_entitlement
+    # A bearer credential for the decision service, if it requires one: the
+    # chart mounts the key `key` of the Secret `name` (in the release's
+    # namespace, not created by the chart) as a file into the API's
+    # container, and tesk-api reads it for every request (one line of
+    # printable ASCII without spaces). Empty `name`: no credential
+    credentialSecret:
+      name: ""
+      key: credential
+  # The operations that the decision service decides: `create` (always) and
+  # any of `get`, `list` and `cancel`, e.g., [create, list] for a policy
+  # that lets admins list all tasks. Empty uses tesk-api's default
+  # ([create]): the others follow the owner rule
+  operations: []
+  # What a failed decision (decision service down, slow or wrong) does, per
+  # operation: `closed` (503, the default) or `open` (the owner rule; for
+  # get, list and cancel only). E.g., {list: open}
+  failure: {}
 
 # Service info, the answer of GET /service-info (GA4GH service-info
 # specification), rendered into a ConfigMap. The defaults describe no
