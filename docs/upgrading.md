@@ -441,7 +441,9 @@ rendered manifests are unchanged until you turn it on. It needs tesk-api
 2.0.0 or later (`tesk.image.tag`; the chart's default now); with
 `auth.mode: noauth`, without an issuer, without an audience (unless
 `allowAnyAudience: true`) or without client IDs, the chart fails instead
-of starting tesk-api with the setting.
+of starting tesk-api with the setting. `auth.tokenClients` no longer exists
+since [Access control of tesk-api 2.1.0](#access-control-of-tesk-api-210):
+service clients are `auth.issuers[].serviceClients` now.
 
 ## 0.3.0
 
@@ -514,9 +516,10 @@ aren't release versions (e.g., `dev`) aren't checked.
 **Act on this if you use `auth.mode: auth`.** With tesk-api 1.2.0, tasks
 created before you upgrade tesk-api no longer belong to their creators.
 Upgrade when no tasks run and the old ones are no longer needed, or set the
-new value `auth.legacyUserLabels` to `true` for a transition (see [Upgrading](tesk-api/upgrading.md) in the docs of
-tesk-api; the value is gone since [Access control of tesk-api
-2.1.0](#access-control-of-tesk-api-210)).
+value `auth.legacyUserLabels` (which no longer exists since [Access control
+of tesk-api 2.1.0](#access-control-of-tesk-api-210)) to `true` for a
+transition (see [Upgrading](tesk-api/upgrading.md) in the docs of
+tesk-api).
 Releases of charts before 0.3.0 are installed again (see [Migrating a
 release](#migrating-a-release)). When you later upgrade a release of 0.3.0
 or newer in place to change these settings, the old and the new pod of the
@@ -936,7 +939,9 @@ The new values `auth.userInfoUri`, `auth.groups.*` (`claim`, `prefix`,
 (`authorizationEndpoint`, `tokenEndpoint`, `scopes`) set the OIDC provider
 and the names of its groups, e.g., for LS Login (see [LS Login and other
 providers](deployment.md#ls-login-and-other-providers)). They are empty by
-default, which leaves tesk-api's defaults (ELIXIR AAI), as before. Also:
+default, which leaves tesk-api's defaults (ELIXIR AAI), as before. All
+of them but `auth.swaggerOauth.*` no longer exist since [Access control of
+tesk-api 2.1.0](#access-control-of-tesk-api-210). Also:
 
 - `auth.envBaseGroup` and `auth.envSubgroup` are no longer passed on when
   they are empty or null, so that tesk-api's defaults apply (before, they

@@ -415,7 +415,7 @@ def render_auth(tmp_path: Path, values: dict[str, Any], *args: str) -> list[Mani
     Returns:
         The rendered objects.
     """
-    return render("--values", auth_values_file(tmp_path, values), *args)
+    return render_values(tmp_path, merge(AUTH_VALUES, values), *args)
 
 
 def test_auth_provider_defaults() -> None:
@@ -1026,6 +1026,34 @@ def test_auth_incomplete(values: dict[str, Any], message: str, tmp_path: Path) -
     """
     with pytest.raises(subprocess.CalledProcessError) as error:
         render_auth(tmp_path, values)
+    assert message in error.value.stderr
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (
+            {"auth": {"issuers": [{"url": ISSUER, "audiences": ["a", " "]}]}},
+            "auth.issuers[0].audiences has a blank value",
+        ),
+        (
+            {"authz": {"decisionService": {"claims": ["a", " "]}}},
+            "authz.decisionService.claims has a blank value",
+        ),
+    ],
+)
+def test_auth_blank_without_schema(
+    values: dict[str, Any], message: str, tmp_path: Path
+) -> None:
+    """Blank audiences and claims fail also without the schema.
+
+    Args:
+        values: Values on top of the least ones of mode auth (`AUTH`).
+        message: Part of the error.
+        tmp_path: A directory for the values file.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_auth(tmp_path, values, "--skip-schema-validation")
     assert message in error.value.stderr
 
 
@@ -4306,6 +4334,15 @@ def test_removed_keys_link() -> None:
     assert f"upgrading/#{anchor}" in error.value.stderr
     upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
     assert "\n### Resource names from the release name\n" in upgrading
+
+
+def test_removed_keys_own_links() -> None:
+    """Removed values with a section of their own link only to it."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--set-json", 'auth.tokenClients={"enabled": true}')
+    assert "resource-names-from-the-release-name" not in error.value.stderr
+    assert "Rename or remove them as each line says:" in error.value.stderr
+    assert "upgrading/#access-control-of-tesk-api-210" in error.value.stderr
 
 
 @pytest.mark.parametrize(

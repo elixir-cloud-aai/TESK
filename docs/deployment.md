@@ -507,9 +507,12 @@ client ID, scopes and the claims of `authz.decisionService.claims`, and a
 summary of the task (name, tags, resources, images, and the URLs of inputs
 and outputs without credentials or queries; never commands, environments
 or input contents), and creates the task only if it allows it. The
-caller's token is never sent to it. Run it next to TESK, e.g., tes-authz
-in the same namespace: a later version of the chart can run tes-authz as
-a sidecar of tesk-api. Until then, deploy it yourself and set its URL.
+caller's token is never sent to it. A later version of the chart can
+run tes-authz as a sidecar of tesk-api, at a `localhost` URL. Until then,
+deploy the decision service yourself at an `https://` URL that the API's
+pod can reach (e.g., a Service with TLS in the same namespace, or an
+Ingress): plain `http://` is allowed only to `localhost`, `127.0.0.1` and
+`[::1]`, so an in-cluster Service name with `http://` fails.
 
 If the decision service requires a credential, put it into a Secret in the
 release's namespace and name it in `authz.decisionService.credentialSecret`

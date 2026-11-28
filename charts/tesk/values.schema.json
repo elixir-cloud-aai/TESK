@@ -651,7 +651,7 @@
                   "properties": {
                     "clientId": {
                       "$ref": "#/$defs/text",
-                      "description": "The client's ID; its tokens need it in the client claim, sub and aud"
+                      "description": "The client's ID; its tokens need it in the client claim and sub, and in aud unless allowAnyAudience"
                     },
                     "allowAnyAudience": {
                       "$ref": "#/$defs/boolean",
