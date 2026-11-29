@@ -116,6 +116,13 @@ authz:
    with `kubectl` afterwards (see [Upgrading](tesk-api/upgrading.md) in the
    docs of tesk-api).
 
+With the update strategy `RollingUpdate` (`tesk.strategy`), the old pod
+keeps the rules of tesk-api 2.0.0 (groups, `auth.claim`, token clients)
+until the rollout has completed, so for a moment requests get different
+answers depending on the pod. Keep the default strategy `Recreate` for this
+upgrade, which stops the old pod first, or keep traffic away from the API
+until `kubectl rollout status deployment/<prefix>-api` reports completion.
+
 Upgrade with your values files, not with `helm upgrade --reuse-values`:
 that keeps the values of chart 0.4.0, also its defaults of the removed
 values (e.g., `auth.envBaseGroup: ECP_CLN`), so the chart fails.

@@ -84,7 +84,7 @@
         "string",
         "null"
       ],
-      "pattern": "^((?i:https)://[^/?#\\s]+[^#\\s]*|(?i:http)://((?i:localhost)|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?([/?][^#\\s]*)?)?$",
+      "pattern": "^((?i:https)://[^/?#\\s:@][^/?#\\s]*[^#\\s]*|(?i:http)://((?i:localhost)|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?([/?][^#\\s]*)?)?$",
       "description": "An https URL, or an http URL to localhost, 127.0.0.1 or [::1] only (as tesk-api accepts), without a fragment; empty or null for none"
     },
     "text": {
@@ -617,7 +617,7 @@
                   "string",
                   "null"
                 ],
-                "pattern": "^((?i:https)://[^/?#\\s]+[^?#\\s]*|(?i:http)://((?i:localhost)|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^?#\\s]*)?)?$",
+                "pattern": "^((?i:https)://[^/?#\\s:@][^/?#\\s]*[^?#\\s]*|(?i:http)://((?i:localhost)|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^?#\\s]*)?)?$",
                 "description": "The issuer, exactly as in the tokens' iss (https, or http to localhost only; no query or fragment); required"
               },
               "jwksUri": {

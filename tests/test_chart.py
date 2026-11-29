@@ -1078,6 +1078,9 @@ def test_auth_blank_without_schema(
             }
         },
         {"auth": {"issuers": [{"url": "login.example.org", "audiences": ["a"]}]}},
+        {"auth": {"issuers": [{"url": "https://:443/", "audiences": ["a"]}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "jwksUri": "https://@keys/"}]}},
+        {"authz": {"decisionService": {"url": "https://:443/evaluation"}}},
         {"auth": {"issuers": [{"url": ISSUER, "audience": "a"}]}},
         {"auth": {"issuers": [{"url": ISSUER, "audiences": "a"}]}},
         {"auth": {"issuers": [{"url": ISSUER, "audiences": [""]}]}},
