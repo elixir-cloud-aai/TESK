@@ -89,17 +89,31 @@ The workflow `CI` (`.github/workflows/ci.yml`) runs on every pull request to
   deployment](deployment.md#checking-a-deployment)), without a token: a
   task that completes, one with an input, which starts a filer pod, and
   one that is cancelled; then it checks that the filer's job completed
-  with the filer's default security contexts. It runs twice (a matrix):
-  `Chart install (default)`, and `Chart install (restricted)`, in a
+  with the filer's default security contexts. It runs three times (a
+  matrix): `Chart install (default)`; `Chart install (restricted)`, in a
   namespace that enforces the `restricted` Pod Security Standard and has a
   quota on `limits.cpu` (`tests/smoke/restricted/quota.yaml`), with the
   values for such namespaces (`tests/smoke/restricted/values.yaml`, see
   [Restricted namespaces and
   quotas](deployment.md#restricted-namespaces-and-quotas)), so that every
-  pod of the chart and of the tasks must meet them (the release workflow
-  installs the default case only). The tests of the script
-  itself (`tests/test_smoke_deployment.py`, in **Test**) run it against a
-  fake TES API, also with a token.
+  pod of the chart and of the tasks must meet them; and `Chart install
+  (auth)`, in the same kind of namespace, with `auth.mode: auth` and the
+  tes-authz sidecar (`tests/smoke/auth/values.yaml`). There, a container
+  with a mock issuer joins the API's pod (`tests/smoke/auth/mock-idp.sh`,
+  which serves the keys of `tests/smoke/auth/idp.py` on the pod's
+  loopback), the check script runs with a member's token, and
+  `tests/smoke/auth/matrix.sh` checks the access control: who may create
+  tasks (members, listed service clients, not others; allowed images
+  only), owners' access to their tasks (also after their entitlement is
+  revoked) and nobody else's, wrong audiences, and, after an upgrade to a
+  decision service that doesn't answer, `503` on create with the owner's
+  tasks still readable. Until tes-authz 0.1.0 is published, this case
+  builds the sidecar's image from a commit of tes-authz (`tes-authz-ref`
+  in `ci.yml`). The release workflow installs the default case only. The
+  tests of the check script itself (`tests/test_smoke_deployment.py`, in
+  **Test**) run it against a fake TES API, also with a token, and those of
+  the mock issuer (`tests/test_smoke_idp.py`) verify its tokens with its
+  keys.
 - **Docs:** builds the documentation strictly (`mkdocs build --strict`).
 - **CI passed:** the only required check; it fails if any of the other jobs
   failed, or was skipped where it must run.

@@ -5904,10 +5904,58 @@ def test_restricted_values_pin() -> None:
     Once the chart's `appVersion` is 2.1.0 or later, the pin of a dev build
     must go.
     """
-    smoke = yaml.safe_load(RESTRICTED_VALUES.read_text())
     major, minor, *_ = (int(part) for part in METADATA["appVersion"].split("."))
-    if (major, minor) >= (2, 1):
-        assert "image" not in smoke["tesk"], "remove the tesk-api pin"
+    for path in (RESTRICTED_VALUES, AUTH_SMOKE_VALUES):
+        smoke = yaml.safe_load(path.read_text())
+        if (major, minor) >= (2, 1):
+            assert "image" not in smoke["tesk"], f"remove the tesk-api pin of {path}"
+
+
+AUTH_SMOKE_VALUES = CHART.parents[1] / "tests" / "smoke" / "auth" / "values.yaml"
+
+
+def test_auth_smoke_values() -> None:
+    """The auth smoke test's values render with the sidecar, restricted-ready.
+
+    On top of the restricted case's values, as in the `auth` case of
+    `.github/actions/install-chart`: the sidecar meets the `restricted` Pod
+    Security Standard with the pod's context and has a CPU limit (for the
+    quota), and the policy data have the identities of
+    `tests/smoke/auth/matrix.sh`.
+    """
+    manifests = render("-f", str(RESTRICTED_VALUES), "-f", str(AUTH_SMOKE_VALUES))
+    container_ = sidecar(manifests)
+    assert container_ is not None
+    assert (
+        container_["securityContext"].items()
+        >= {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+        }.items()
+    )
+    assert container_["resources"]["limits"]["cpu"] == "500m"
+    pod = deployment(manifests)["spec"]["template"]["spec"]
+    assert (
+        pod["securityContext"].items()
+        >= {
+            "runAsNonRoot": True,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        }.items()
+    )
+    assert policy_data(manifests) == {
+        "entitlement_claim": "eduperson_entitlement",
+        "members": {"values": ["urn:example:tesk-smoke:members"], "prefixes": []},
+        "service_clients": [
+            {"iss": "http://localhost:9000/", "client_id": "tesk-smoke-gateway"}
+        ],
+        "image_prefixes": ["alpine:"],
+        "services": ["uk.ac.ebi.tsc.tesk"],
+    }
+    variables = env(manifests)
+    assert variables["TESK_API_AUTH_ISSUERS_0_JWKSURI"] == (
+        "http://localhost:9000/jwks.json"
+    )
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == SIDECAR_URL
 
 
 @pytest.mark.parametrize(

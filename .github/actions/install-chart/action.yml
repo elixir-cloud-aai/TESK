@@ -12,9 +12,17 @@
 # has a quota on `limits.cpu` and a default memory limit
 # (`tests/smoke/restricted/quota.yaml`), and the chart gets the values for
 # such namespaces (`tests/smoke/restricted/values.yaml`), so that every pod
-# of the chart and of the tasks must meet them. Used by the `chart-install`
-# job of `ci.yml` (both cases) and by `release.yml` (the default one).
-# Needs a checkout of the repository.
+# of the chart and of the tasks must meet them. With `auth: true` (which
+# needs `restricted: true`), the chart gets `auth.mode: auth` with the
+# tes-authz sidecar on top (`tests/smoke/auth/values.yaml`); a container
+# with a mock issuer joins the API's pod (`tests/smoke/auth/mock-idp.sh`),
+# whose tokens (`tests/smoke/auth/idp.py`) the deployment check uses, and
+# the access control is checked by the rows of `tests/smoke/auth/matrix.sh`,
+# with the sidecar and then with a decision service that doesn't answer.
+# `tes-authz-ref` builds the sidecar's image from that commit of tes-authz,
+# for an image that isn't published yet. Used by the `chart-install` job of
+# `ci.yml` (all cases) and by `release.yml` (the default one). Needs a
+# checkout of the repository.
 
 name: Install chart
 description: Install the TESK chart on a kind cluster and check the API
@@ -28,6 +36,16 @@ inputs:
       "true" for a namespace that enforces the restricted Pod Security
       Standard and has a CPU quota, with the chart's values for it
     default: "false"
+  auth:
+    description: >-
+      "true" for mode auth with the tes-authz sidecar, a mock issuer and the
+      checks of the access control; needs restricted "true"
+    default: "false"
+  tes-authz-ref:
+    description: >-
+      A commit of elixir-cloud-aai/tes-authz to build the sidecar's image
+      from (with auth "true"); empty uses the chart's image
+    default: ""
 
 runs:
   using: composite
@@ -42,6 +60,53 @@ runs:
       with:
         version: v0.33.0
         cluster_name: tesk
+    # The sidecar's image from a commit of tes-authz, loaded into the
+    # cluster, while the chart's image isn't published
+    - name: Check out tes-authz
+      if: inputs.auth == 'true' && inputs.tes-authz-ref != ''
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: elixir-cloud-aai/tes-authz
+        ref: ${{ inputs.tes-authz-ref }}
+        path: .tes-authz
+        persist-credentials: false
+    - name: Build tes-authz
+      if: inputs.auth == 'true' && inputs.tes-authz-ref != ''
+      shell: bash
+      run: |
+        docker build --tag docker.io/library/tes-authz:ci .tes-authz
+        kind load docker-image docker.io/library/tes-authz:ci --name tesk
+    # The values files of the case, one per line, for every Helm command
+    - name: Choose values
+      env:
+        RESTRICTED: ${{ inputs.restricted }}
+        AUTH: ${{ inputs.auth }}
+        TES_AUTHZ_REF: ${{ inputs.tes-authz-ref }}
+      shell: bash
+      run: |
+        list="${RUNNER_TEMP}/chart-values"
+        : > "${list}"
+        if [[ "${RESTRICTED}" == true ]]; then
+          echo tests/smoke/restricted/values.yaml >> "${list}"
+        fi
+        if [[ "${AUTH}" == true ]]; then
+          if [[ "${RESTRICTED}" != true ]]; then
+            echo "::error::auth needs restricted"
+            exit 1
+          fi
+          echo tests/smoke/auth/values.yaml >> "${list}"
+          if [[ -n "${TES_AUTHZ_REF}" ]]; then
+            image="${RUNNER_TEMP}/tes-authz-image.yaml"
+            printf '%s\n' 'authz:' '  deploy:' '    image:' \
+                '      repository: docker.io/library/tes-authz' \
+                '      tag: ci' '      pullPolicy: Never' > "${image}"
+            echo "${image}" >> "${list}"
+          fi
+        elif [[ "${AUTH}" != false ]]; then
+          echo "::error::auth must be true or false, not ${AUTH}"
+          exit 1
+        fi
+        cat "${list}"
     # The restricted case's namespace, before the chart creates it
     - name: Prepare namespace
       env:
@@ -60,17 +125,16 @@ runs:
           echo "::error::restricted must be true or false, not ${RESTRICTED}"
           exit 1
         fi
-    # With the restricted case's values file, also for the upgrades below
+    # With the case's values files, also for the upgrades below
     - name: Install chart
       env:
         NAMESPACE: ${{ inputs.namespace }}
-        VALUES_FILE: ${{ inputs.restricted == 'true' && 'tests/smoke/restricted/values.yaml' || '' }}
       shell: bash
       run: |
         values=()
-        if [[ -n "${VALUES_FILE}" ]]; then
-          values=(--values "${VALUES_FILE}")
-        fi
+        while read -r file; do
+          values+=(--values "${file}")
+        done < "${RUNNER_TEMP}/chart-values"
         helm install tesk charts/tesk --namespace "${NAMESPACE}" "${values[@]}" \
             --create-namespace --wait --timeout 600s
     # Releases of charts up to 0.3.0 have Kubernetes' default strategy
@@ -81,13 +145,12 @@ runs:
     - name: Upgrade strategy
       env:
         NAMESPACE: ${{ inputs.namespace }}
-        VALUES_FILE: ${{ inputs.restricted == 'true' && 'tests/smoke/restricted/values.yaml' || '' }}
       shell: bash
       run: |
         values=()
-        if [[ -n "${VALUES_FILE}" ]]; then
-          values=(--values "${VALUES_FILE}")
-        fi
+        while read -r file; do
+          values+=(--values "${file}")
+        done < "${RUNNER_TEMP}/chart-values"
         strategy() {
           kubectl get deployment tesk-api -n "${NAMESPACE}" \
               -o jsonpath='{.spec.strategy}'
@@ -107,6 +170,15 @@ runs:
           echo "::error::Unexpected strategy after the upgrade: ${after}"
           exit 1
         fi
+    # A key of the mock issuer, and its JWKS served in the API's pod
+    - name: Add mock issuer
+      if: inputs.auth == 'true'
+      env:
+        NAMESPACE: ${{ inputs.namespace }}
+      shell: bash
+      run: |
+        python3 -I tests/smoke/auth/idp.py key "${RUNNER_TEMP}/idp"
+        tests/smoke/auth/mock-idp.sh "${NAMESPACE}" "${RUNNER_TEMP}/idp"
     - name: Check service info
       env:
         NAMESPACE: ${{ inputs.namespace }}
@@ -148,6 +220,7 @@ runs:
         # Shorter than the default, so that a stuck task fails within the
         # job's timeout, with the diagnostics below
         TASK_TIMEOUT: "300"
+        AUTH: ${{ inputs.auth }}
       shell: bash
       # A port forward of its own, on another port than the step above, so
       # that one left over doesn't answer instead; restarted whenever it
@@ -178,6 +251,15 @@ runs:
         if [[ "${ready}" != true ]]; then
           echo "::warning::The port forward to the API didn't answer; running the checks anyway"
         fi
+        # With auth, as a member (not the one of matrix.sh, which counts
+        # its tasks)
+        if [[ "${AUTH}" == true ]]; then
+          TOKEN="$(python3 -I tests/smoke/auth/idp.py token "${RUNNER_TEMP}/idp" \
+              '{"iss": "http://localhost:9000/", "sub": "carol",
+                "aud": "tesk-smoke-portal", "client_id": "tesk-smoke-portal",
+                "eduperson_entitlement": ["urn:example:tesk-smoke:members"]}')"
+          export TOKEN ALLOW_HTTP=true
+        fi
         if ! tests/smoke/deployment.sh "${url}"; then
           cat "${log}" || true
           kubectl get pods,jobs,pvc -n "${NAMESPACE}" || true
@@ -201,5 +283,68 @@ runs:
             | tests/smoke/check-filer.sh; then
           kubectl get pods,jobs,pvc -n "${NAMESPACE}" || true
           kubectl get events -n "${NAMESPACE}" --sort-by=.lastTimestamp || true
+          exit 1
+        fi
+    # The rows of the access control's matrix (tests/smoke/auth/matrix.sh)
+    # with the sidecar; then without it, with a decision service URL where
+    # nothing answers (row 18: creating fails closed, the owner's tasks stay
+    # readable). Port forward as in "Check deployment", on a port of its own
+    - name: Check access control
+      if: inputs.auth == 'true'
+      env:
+        NAMESPACE: ${{ inputs.namespace }}
+      shell: bash
+      run: |
+        log="${RUNNER_TEMP}/port-forward-auth.log"
+        url=http://localhost:8082/ga4gh/tes/v1
+        (
+          while true; do
+            kubectl port-forward -n "${NAMESPACE}" service/tesk-api 8082:8080 \
+                >> "${log}" 2>&1 || true
+            sleep 1
+          done
+        ) &
+        pid=$!
+        trap 'pkill -P "${pid}" 2> /dev/null || true; kill "${pid}" 2> /dev/null || true' EXIT
+        await() {
+          for _ in $(seq 60); do
+            if curl --fail --silent --max-time 10 --output /dev/null "${url}/service-info"; then
+              return 0
+            fi
+            sleep 2
+          done
+          echo "::error::The API didn't answer through the port forward"
+          return 1
+        }
+        diagnose() {
+          cat "${log}" || true
+          kubectl get pods -n "${NAMESPACE}" || true
+          kubectl logs -n "${NAMESPACE}" deployment/tesk-api --all-containers \
+              --tail=100 || true
+        }
+        await
+        if ! tests/smoke/auth/matrix.sh "${url}" "${RUNNER_TEMP}/idp"; then
+          diagnose
+          exit 1
+        fi
+        values=()
+        while read -r file; do
+          values+=(--values "${file}")
+        done < "${RUNNER_TEMP}/chart-values"
+        helm upgrade tesk charts/tesk --namespace "${NAMESPACE}" "${values[@]}" \
+            --reset-values --set authz.deploy.enabled=false \
+            --set-json "authz.policy.createEntitlements=[]" --set-json "authz.policy.imagePrefixes=[]" \
+            --set authz.decisionService.url=http://127.0.0.1:9/access/v1/evaluation \
+            --wait --timeout 600s
+        tests/smoke/auth/mock-idp.sh "${NAMESPACE}" "${RUNNER_TEMP}/idp"
+        containers="$(kubectl get deployment/tesk-api -n "${NAMESPACE}" \
+            -o jsonpath='{.spec.template.spec.containers[*].name}')"
+        if [[ "${containers}" != "tesk-api mock-idp" ]]; then
+          echo "::error::Unexpected containers without the sidecar: ${containers}"
+          exit 1
+        fi
+        await
+        if ! tests/smoke/auth/matrix.sh "${url}" "${RUNNER_TEMP}/idp" pdp-down; then
+          diagnose
           exit 1
         fi
