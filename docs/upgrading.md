@@ -12,73 +12,123 @@ helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 
 ## Unreleased
 
-### Audiences per client of tokenClients
+### Access control of tesk-api 2.1.0
 
-**Breaking, with `auth.tokenClients` only.** Each client of
-`auth.tokenClients` now has audiences of its own, and its tokens are
-accepted only for one of them, so that one client's tokens for another
-client's audience are refused (see [Tokens of
-services](deployment.md#tokens-of-services);
-[#336](https://github.com/elixir-cloud-aai/TESK/issues/336)).
-`auth.tokenClients.clients` is a map from client ID to the client's
-settings, and the shared `auth.tokenClients.audience` and
-`auth.tokenClients.allowAnyAudience` are removed. Convert the values of
-chart 0.4.0 as follows:
+**Breaking, with `auth.mode: auth` only.** The chart now configures the
+access control of tesk-api 2.1.0
+([#344](https://github.com/elixir-cloud-aai/TESK/issues/344)): tesk-api
+checks JWT access tokens itself, against the keys of the issuers that you
+list (`auth.issuers`), and a decision service (`authz.decisionService`,
+e.g., [tes-authz](https://github.com/elixir-cloud-aai/tes-authz)) decides
+who may create tasks. The group model is gone, without a transition:
+every caller gets, lists and cancels only the tasks that it created (see
+[Authentication and
+authorisation](deployment.md#authentication-and-authorisation)). With
+`auth.mode: noauth`, nothing changes, unless your values set one of the
+removed values below.
+
+With `auth.mode: auth`, the chart needs tesk-api 2.1.0 or later
+(`tesk.image.tag`), and fails with an older one: tesk-api 2.0.0 doesn't
+know the new settings, and 2.1.0 doesn't start with the old ones. Keep
+chart 0.4.0 for tesk-api 2.0.0. The values of the old model fail the
+installation, also with `auth.mode: noauth`, naming what replaces them:
+
+| Removed value | Replaced by |
+| --- | --- |
+| `auth.userInfoUri` | `auth.issuers`: tesk-api checks tokens against the keys of the issuers, not at the user info endpoint; `auth.issuers[].userinfoUri` only serves claims for the decision service, and comes from the discovery document by default. |
+| `auth.groups` | Nothing: the decision service decides who may create tasks, e.g., by the entitlements in `authz.decisionService.claims`. |
+| `auth.envSubgroup` | Nothing, as `auth.groups`. |
+| `auth.envBaseGroup` | Nothing, as `auth.groups`. |
+| `auth.legacyUserLabels` | Nothing: tasks created before tesk-api 2.1.0 belong to nobody (below). |
+| `auth.claim` | `authz.decisionService.claims` and the policy of the decision service. |
+| `auth.tokenClients` | `auth.issuers[].serviceClients`, under the issuer of the clients. |
+
+Convert the values as in this example (values of chart 0.4.0 first, then
+those of this chart; client IDs and the URL of the decision service are
+examples):
 
 ```yaml
 # Chart 0.4.0
 auth:
+  mode: auth
+  userInfoUri: https://login.aai.lifescience-ri.eu/oidc/userinfo
+  groups:
+    claim: eduperson_entitlement
+    prefix: "urn:geant:lifescience-ri.eu:group:"
+    suffix: "#aai.lifescience-ri.eu"
+  envBaseGroup: my-vo:tesk
+  claim:
+    enabled: true
+    name: eduperson_entitlement
+    values:
+      - "urn:geant:lifescience-ri.eu:group:my-vo:tesk#aai.lifescience-ri.eu"
   tokenClients:
+    enabled: true
+    issuer: https://login.aai.lifescience-ri.eu/oidc/
     audience: https://tesk.example.org
-    clients: [my-gateway, my-smoke-tests]
+    clients: [my-gateway]
 ---
 # Now
 auth:
-  tokenClients:
-    clients:
-      my-gateway:
-        audiences: [https://tesk.example.org]
-      my-smoke-tests:
-        audiences: [https://tesk.example.org]
+  mode: auth
+  issuers:
+    - url: https://login.aai.lifescience-ri.eu/oidc/
+      # Client IDs of the front ends through which users get tokens
+      audiences: [my-portal, my-swagger-ui]
+      serviceClients:
+        - clientId: my-gateway
+authz:
+  decisionService:
+    url: https://tes-authz.example.org/access/v1/evaluation
+    # The default: the claim that the policy decides by
+    claims: [eduperson_entitlement]
 ```
 
-Each client first gets the former shared audience; then give each client
-its own audiences where your provider lets you register them. Without an
-audience (`allowAnyAudience: true` in chart 0.4.0), give each client its
-audiences: any audience is no longer the default of a client.
-`my-gateway: {allowAnyAudience: true}` keeps the former behaviour for a
-client, but accepts every token that the issuer issues to it, also tokens
-meant for other services (so a token leaked from or replayed by another
-service works here): use it only for testing or while setting up a
-federation, not in production (see [Tokens of
-services](deployment.md#tokens-of-services)).
-The chart fails with a hint while the values still have the form of chart
-0.4.0 (a shared `audience`, `allowAnyAudience: true` or a list of
-`clients`), also with `auth.tokenClients` off, so that they aren't ignored
-unnoticed; the defaults of chart 0.4.0 (`audience: ""`, `allowAnyAudience:
-false`, `clients: []`) pass, e.g., with `helm upgrade --reuse-values`,
-which keeps them. A client without audiences (unless `allowAnyAudience:
-true`), with both, or with a blank audience, and blank or duplicate client
-IDs (after trimming) fail too.
+1. **Issuers.** List the issuer of your users' tokens (exactly as in their
+   `iss`, e.g., `https://login.aai.lifescience-ri.eu/oidc/` for LS Login)
+   with the client IDs of your front ends (portal, Swagger UI, …) as
+   `audiences`: a user's token is accepted only if its `aud` names one of
+   them. The issuer of `auth.tokenClients` is usually the same.
+2. **Service clients.** Move the clients of `auth.tokenClients.clients`
+   to `serviceClients` of their issuer. A client's own token now needs the
+   client's **own** ID in `aud`, not a shared audience of the deployment:
+   register the clients at the provider accordingly. Until that is done,
+   `allowAnyAudience: true` on a client accepts its tokens whatever their
+   `aud`, also tokens meant for other services; use it only for testing or
+   while setting up a federation (see [Tokens of
+   services](deployment.md#tokens-of-services)). `requireClientSubject:
+   false` has no replacement: a client's token needs the client ID as
+   `sub`. `requireAtJwt` is now `auth.requireAccessTokenType`, and holds for
+   all tokens; `tokenClients.claim` is `auth.issuers[].clientClaim`.
+3. **Decision service.** Deploy a decision service, e.g., tes-authz, with
+   a policy that allows those who may create tasks, e.g., the members of
+   the groups that were your environment and team groups, or the values of
+   `auth.claim`, and set its URL (see [Decision
+   service](deployment.md#decision-service)). Without it, the chart fails
+   with `auth.mode: auth`. Admins and team admins have no rights of their
+   own any more: operators handle other users' tasks with `kubectl`, or
+   let the decision service decide getting, listing and cancelling too
+   (`authz.operations`).
+4. **Old tasks.** Tasks created before tesk-api 2.1.0 recorded the bare
+   `sub` (or, before 1.2.0, a label of it) as their creator: they belong to
+   nobody now, and no caller gets, lists or cancels them through the API
+   (`404 Not Found`). Upgrade when no tasks run, or delete the old tasks
+   with `kubectl` afterwards (see [Upgrading](tesk-api/upgrading.md) in the
+   docs of tesk-api).
 
-The chart passes the clients on to tesk-api as one JSON variable,
-`TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENTS`, which replaces
-`…_CLIENT_IDS` and `…_AUDIENCE` (see [Upgrading](tesk-api/upgrading.md) in
-the docs of tesk-api), so `auth.tokenClients` now needs tesk-api 2.1.0 or
-later: with it on and an older `tesk.image.tag` (a version number, by
-default the chart's `appVersion`), the chart fails instead of starting a
-tesk-api that doesn't start (2.0.0) or ignores the setting. Use tesk-api
-2.1.0 or later, or turn `auth.tokenClients` off. With the update strategy
-`RollingUpdate` (`tesk.strategy`; the default `Recreate` stops the old pod
-first), the old pod still accepts every listed client's tokens for the
-former shared audience during the rollout: the audiences per client hold
-once it has completed (`kubectl rollout status deployment/<prefix>-api`).
-So with `auth.tokenClients` on, upgrade tesk-api and convert the values in
-the same `helm upgrade`: set `tesk.image.tag` to 2.1.0 or later if the
-chart's `appVersion` is older, and replace `audience` and the list of
-`clients` as above. A rollback (`helm rollback`) to chart 0.4.0 restores
-its values and its tesk-api 2.0.0 together. Without `auth.tokenClients`,
-nothing changes.
+With the update strategy `RollingUpdate` (`tesk.strategy`), the old pod
+keeps the rules of tesk-api 2.0.0 (groups, `auth.claim`, token clients)
+until the rollout has completed, so for a moment requests get different
+answers depending on the pod. Keep the default strategy `Recreate` for this
+upgrade, which stops the old pod first, or keep traffic away from the API
+until `kubectl rollout status deployment/<prefix>-api` reports completion.
+
+Upgrade with your values files, not with `helm upgrade --reuse-values`:
+that keeps the values of chart 0.4.0, also its defaults of the removed
+values (e.g., `auth.envBaseGroup: ECP_CLN`), so the chart fails.
+`--reset-then-reuse-values` (Helm 3.14 or later) takes the new chart's
+defaults, but keeps the removed values that you set; remove them with
+values files as above.
 
 ### The old Helm repository is gone
 
@@ -398,7 +448,9 @@ rendered manifests are unchanged until you turn it on. It needs tesk-api
 2.0.0 or later (`tesk.image.tag`; the chart's default now); with
 `auth.mode: noauth`, without an issuer, without an audience (unless
 `allowAnyAudience: true`) or without client IDs, the chart fails instead
-of starting tesk-api with the setting.
+of starting tesk-api with the setting. `auth.tokenClients` no longer exists
+since [Access control of tesk-api 2.1.0](#access-control-of-tesk-api-210):
+service clients are `auth.issuers[].serviceClients` now.
 
 ## 0.3.0
 
@@ -471,8 +523,10 @@ aren't release versions (e.g., `dev`) aren't checked.
 **Act on this if you use `auth.mode: auth`.** With tesk-api 1.2.0, tasks
 created before you upgrade tesk-api no longer belong to their creators.
 Upgrade when no tasks run and the old ones are no longer needed, or set the
-new value `auth.legacyUserLabels` to `true` for a transition (see [Tasks
-created before tesk-api 1.2.0](deployment.md#tasks-created-before-tesk-api-120)).
+value `auth.legacyUserLabels` (which no longer exists since [Access control
+of tesk-api 2.1.0](#access-control-of-tesk-api-210)) to `true` for a
+transition (see [Upgrading](tesk-api/upgrading.md) in the docs of
+tesk-api).
 Releases of charts before 0.3.0 are installed again (see [Migrating a
 release](#migrating-a-release)). When you later upgrade a release of 0.3.0
 or newer in place to change these settings, the old and the new pod of the
@@ -892,7 +946,10 @@ The new values `auth.userInfoUri`, `auth.groups.*` (`claim`, `prefix`,
 (`authorizationEndpoint`, `tokenEndpoint`, `scopes`) set the OIDC provider
 and the names of its groups, e.g., for LS Login (see [LS Login and other
 providers](deployment.md#ls-login-and-other-providers)). They are empty by
-default, which leaves tesk-api's defaults (ELIXIR AAI), as before. Also:
+default, which leaves tesk-api's defaults (ELIXIR AAI), as before.
+`auth.userInfoUri` and `auth.groups.*` no longer exist since [Access
+control of tesk-api 2.1.0](#access-control-of-tesk-api-210);
+`auth.swaggerOauth.*` is still read. Also:
 
 - `auth.envBaseGroup` and `auth.envSubgroup` are no longer passed on when
   they are empty or null, so that tesk-api's defaults apply (before, they
@@ -910,9 +967,9 @@ default, which leaves tesk-api's defaults (ELIXIR AAI), as before. Also:
 
 The new values `auth.claim.enabled`, `auth.claim.name` and
 `auth.claim.values` authorise users without groups, by a claim of the user
-info (see [Authorisation by a
-claim](deployment.md#authorisation-by-a-claim)). They are off by default,
-which changes nothing; they need tesk-api 1.2.0 or later.
+info (removed since [Access control of tesk-api
+2.1.0](#access-control-of-tesk-api-210)). They were off by default,
+which changed nothing, and needed tesk-api 1.2.0 or later.
 
 ### Swagger UI with tesk-api 1.2.0
 
