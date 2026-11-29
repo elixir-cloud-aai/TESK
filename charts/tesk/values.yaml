@@ -443,7 +443,9 @@ authz:
 serviceInfo:
   # Name of a ConfigMap of your own with the key `service-info.yaml`, in the
   # release's namespace, instead of the chart's; the other fields are then
-  # not used, but still checked against the schema
+  # not used, but still checked against the schema, except `id`, which the
+  # tes-authz sidecar's policy data take (`authz.deploy`): set it to the ID
+  # in your ConfigMap
   existingConfigMap: ""
   # Unique ID of this deployment, in reverse domain notation, e.g.,
   # org.example.tes (required). The notes remind you while it is this

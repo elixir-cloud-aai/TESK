@@ -587,7 +587,10 @@ it meets the `restricted` Pod Security Standard (see [Restricted namespaces
 and quotas](#restricted-namespaces-and-quotas)); its resources
 (`authz.deploy.resources`) have CPU and memory limits. Its startup and
 liveness probes run in the container and ask the front and OPA for their
-health. It has no readiness probe: if the sidecar restarts, the API's pod
+health with the image's Python, so an image of your own
+(`authz.deploy.image`) needs `python` on its path. The sidecar doesn't get
+the pod's service account token, which may create jobs: tes-authz doesn't
+use the Kubernetes API. It has no readiness probe: if the sidecar restarts, the API's pod
 stays ready, and getting, listing and cancelling tasks go on (they don't
 ask the decision service by default), while creating tasks gives `503`
 until it answers again. `kubectl logs deployment/<prefix>-api -c

@@ -81,7 +81,7 @@ def test_key_and_token(tmp_path: Path) -> None:
     }
     decoded = json.loads(_decode(payload))
     assert decoded.items() >= claims.items()
-    assert decoded["exp"] - decoded["iat"] == 600
+    assert decoded["exp"] - decoded["iat"] == 3600
     # The JWKS's modulus is that of the key that signed the token
     modulus = subprocess.run(  # noqa: S603 (fixed arguments)
         ["openssl", "rsa", "-in", str(tmp_path / "key.pem"), "-noout", "-modulus"],  # noqa: S607
@@ -91,8 +91,9 @@ def test_key_and_token(tmp_path: Path) -> None:
     ).stdout.strip()
     assert _decode(key["n"]) == bytes.fromhex(modulus.removeprefix("Modulus="))
     public = tmp_path / "public.pem"
+    private = str(tmp_path / "key.pem")
     subprocess.run(  # noqa: S603 (fixed arguments)
-        ["openssl", "rsa", "-in", str(tmp_path / "key.pem"), "-pubout", "-out", str(public)],  # noqa: S607
+        ["openssl", "rsa", "-in", private, "-pubout", "-out", str(public)],  # noqa: S607
         capture_output=True,
         check=True,
     )

@@ -28,8 +28,9 @@ from typing import Any
 
 # The ID of the key in the JWKS and in the tokens' header
 KID = "tesk-smoke"
-# Seconds that a token is valid
-LIFETIME = 600
+# Seconds that a token is valid: longer than the deployment check (four
+# waits of up to TASK_TIMEOUT, 300 s, each)
+LIFETIME = 3600
 
 
 def _openssl() -> str:

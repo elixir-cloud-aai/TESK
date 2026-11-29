@@ -661,7 +661,15 @@ entitlements and no service clients */ -}}
 {{- range $issuer := default list .Values.auth.issuers -}}
 {{- $clients = concat $clients (default list (default dict $issuer).serviceClients) -}}
 {{- end -}}
-{{- if not (or (default dict .Values.authz.policy).createEntitlements $clients) }}
+{{- $serviceInfo := default dict .Values.serviceInfo -}}
+{{- if and (include "tesk.isSet" $serviceInfo.existingConfigMap) (eq (toString $serviceInfo.id) "uk.ac.ebi.tsc.tesk") }}
+
+WARNING: serviceInfo.id is the chart's default, but the service info comes
+from serviceInfo.existingConfigMap. The tes-authz sidecar lets callers
+create tasks only for serviceInfo.id, so set it to the ID in your
+ConfigMap, or callers get 403 on creating tasks.
+{{- end }}
+{{- if not (or (default dict (default dict .Values.authz).policy).createEntitlements $clients) }}
 
 WARNING: the decision service (the tes-authz sidecar) lets nobody create
 tasks: authz.policy.createEntitlements is empty, and auth.issuers lists no
@@ -1193,7 +1201,8 @@ tes-authz's reference policy (`config/reference-policy.json` of tes-authz
 trims them), `authz.policy.imagePrefixes`, and the service info's ID
 (`services`), which tesk-api sends as `service_id` (with
 `serviceInfo.existingConfigMap`, `serviceInfo.id` must be the ID in that
-ConfigMap). Fails on blank values, and if `createEntitlements` is set but
+ConfigMap). Fails on blank values, on spaces around `serviceInfo.id`
+(which the service info keeps), and if `createEntitlements` is set but
 its claim isn't one of `authz.decisionService.claims`, which are the only
 claims that tesk-api sends.
 */}}
@@ -1226,7 +1235,11 @@ claims that tesk-api sends.
 {{- $clients = append $clients (dict "iss" $url "client_id" $id) -}}
 {{- end -}}
 {{- end -}}
-{{- $service := include "tesk.authzPolicyText" (dict "value" (default dict .Values.serviceInfo).id "key" "serviceInfo.id") -}}
+{{- $serviceId := toString (default dict .Values.serviceInfo).id -}}
+{{- if ne $serviceId (trim $serviceId) -}}
+{{- fail (printf "serviceInfo.id has spaces around it (%q), which the service info keeps and tesk-api sends as is, while the tes-authz sidecar's policy data would trim them: remove them" $serviceId) -}}
+{{- end -}}
+{{- $service := include "tesk.authzPolicyText" (dict "value" $serviceId "key" "serviceInfo.id") -}}
 {{- toPrettyJson (dict
   "entitlement_claim" $claim
   "members" (dict "values" $entitlements "prefixes" list)
@@ -1241,8 +1254,9 @@ the sidecar only (`tesk.authzDeploy`); empty otherwise. It listens on the
 pod's loopback only (`TES_AUTHZ_HOST`), where tesk-api reaches it and
 nothing outside the pod does, so it needs no credential, Service or
 NetworkPolicy. Kubelet's HTTP probes can't reach the loopback: the probes
-run in the container and ask the front and OPA for their health (as in
-tes-authz's docs, "As a sidecar"). It has no readiness probe, so that the
+run in the container and ask the front and OPA for their health with the
+image's Python (as in tes-authz's docs, "As a sidecar"). An empty volume
+hides the pod's service account token from the sidecar. It has no readiness probe, so that the
 API's pod stays ready while the sidecar restarts (getting, listing and
 cancelling tasks don't ask the decision service by default; creating tasks
 gives 503 until it answers again). Its startup probe holds the pod's
@@ -1251,7 +1265,7 @@ it.
 */}}
 {{- define "tesk.authzSidecar" -}}
 {{- if include "tesk.authzDeploy" . -}}
-{{- $deploy := default dict .Values.authz.deploy -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
 {{- $image := default dict $deploy.image -}}
 {{- $tag := include "tesk.text" (dict "value" $image.tag "key" "authz.deploy.image.tag") | trim -}}
 {{- if not $tag -}}
@@ -1291,6 +1305,11 @@ it.
   volumeMounts:
   - name: authz-policy
     mountPath: /etc/tes-authz
+    readOnly: true
+  # Hides the pod's service account token (the taskmaster's, which may
+  # create jobs): tes-authz doesn't use the Kubernetes API
+  - name: authz-no-token
+    mountPath: /var/run/secrets/kubernetes.io/serviceaccount
     readOnly: true
 {{- end -}}
 {{- end -}}

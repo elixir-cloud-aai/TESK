@@ -105,6 +105,9 @@ runs:
         elif [[ "${AUTH}" != false ]]; then
           echo "::error::auth must be true or false, not ${AUTH}"
           exit 1
+        elif [[ -n "${TES_AUTHZ_REF}" ]]; then
+          echo "::error::tes-authz-ref needs auth true"
+          exit 1
         fi
         cat "${list}"
     # The restricted case's namespace, before the chart creates it

@@ -600,7 +600,7 @@
       "properties": {
         "mode": {
           "$ref": "#/$defs/scalar",
-          "description": "auth requires OIDC access tokens of auth.issuers and a decision service (authz.decisionService.url); noauth leaves all endpoints open"
+          "description": "auth requires OIDC access tokens of auth.issuers and a decision service (the tes-authz sidecar, authz.deploy, or authz.decisionService.url); noauth leaves all endpoints open"
         },
         "issuers": {
           "type": [
@@ -860,7 +860,8 @@
                     "Never",
                     "",
                     null
-                  ]
+                  ],
+                  "description": "Pull policy of the sidecar's image; empty leaves Kubernetes' default"
                 }
               }
             },

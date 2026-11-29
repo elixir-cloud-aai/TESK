@@ -318,6 +318,8 @@ spec:
       - name: authz-policy
         configMap:
           name: {{ include "tesk.authzPolicyName" . | quote }}
+      - name: authz-no-token
+        emptyDir: {}
       {{- end }}
       {{- with $tesk.podSecurityContext }}
       securityContext:

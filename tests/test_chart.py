@@ -528,7 +528,7 @@ def test_auth_defaults() -> None:
     Neither of tesk-api 2.1.0, which refuses the decision service's settings
     with noauth, nor of 2.0.0 (the group model), which 2.1.0 refuses in any
     mode. The decision service gets the claim `eduperson_entitlement` by
-    default (D-466), which matters with mode auth only.
+    default (TESK#345), which matters with mode auth only.
     """
     manifests = render()
     variables = env(manifests)
@@ -750,7 +750,7 @@ def test_authz_sidecar_defaults() -> None:
     tesk-api gets the sidecar's loopback URL; the sidecar listens on the
     loopback only, with its policy data from a ConfigMap, restricted
     security context, resources with limits and probes from inside the
-    container (D-409).
+    container (TESK#345).
     """
     assert VALUES["authz"]["deploy"]["enabled"] is True
     assert VALUES["authz"]["deploy"]["image"] == {
@@ -792,7 +792,12 @@ def test_authz_sidecar_defaults() -> None:
         "startupProbe": {**probe, "periodSeconds": 2, "failureThreshold": 30},
         "livenessProbe": {**probe, "periodSeconds": 20, "failureThreshold": 3},
         "volumeMounts": [
-            {"name": "authz-policy", "mountPath": "/etc/tes-authz", "readOnly": True}
+            {"name": "authz-policy", "mountPath": "/etc/tes-authz", "readOnly": True},
+            {
+                "name": "authz-no-token",
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "readOnly": True,
+            },
         ],
     }
     pod = deployment(manifests)["spec"]["template"]
@@ -800,6 +805,7 @@ def test_authz_sidecar_defaults() -> None:
         "name": "authz-policy",
         "configMap": {"name": "tesk-authz-policy"},
     } in pod["spec"]["volumes"]
+    assert {"name": "authz-no-token", "emptyDir": {}} in pod["spec"]["volumes"]
     configmap = get(manifests, "ConfigMap", "tesk-authz-policy")
     # Of the data as the template renders it, without the newline at the
     # end of the YAML block
@@ -937,6 +943,14 @@ def test_authz_policy_reference_format() -> None:
     assert data.keys() == reference.keys()
     assert data["members"].keys() == reference["members"].keys()
     assert data["service_clients"][0].keys() == reference["service_clients"][0].keys()
+    # Of the same types, down to the items of the lists
+    for key, value in reference.items():
+        assert type(data[key]) is type(value)
+    for key in ("values", "prefixes"):
+        assert isinstance(data["members"][key], list)
+    for key in ("iss", "client_id"):
+        assert isinstance(data["service_clients"][0][key], str)
+    assert all(isinstance(s, str) for s in data["services"])
 
 
 @pytest.mark.parametrize(
@@ -1101,6 +1115,10 @@ def test_authz_sidecar_security_context_resources() -> None:
             "authz.policy.entitlementClaim eduperson_entitlement must be one of"
             " authz.decisionService.claims ()",
         ),
+        (
+            {"serviceInfo": {"id": " org.example.tes"}},
+            "serviceInfo.id has spaces around it",
+        ),
     ],
 )
 def test_authz_sidecar_invalid(
@@ -1187,6 +1205,69 @@ def test_notes_authz_nobody(
     """
     text = notes(*AUTH_SIDECAR, *args, tmp_path=tmp_path)
     assert ("lets nobody create\ntasks" in text) is warned
+
+
+@pytest.mark.parametrize(
+    ("args", "warned"),
+    [
+        ((), False),
+        (("--set", "serviceInfo.existingConfigMap=my-info"), True),
+        (
+            (
+                "--set",
+                "serviceInfo.existingConfigMap=my-info",
+                "--set",
+                "serviceInfo.id=org.example.tes",
+            ),
+            False,
+        ),
+        (
+            (
+                "--set",
+                "serviceInfo.existingConfigMap=my-info",
+                "--set",
+                "authz.deploy.enabled=false",
+                "--set",
+                "authz.decisionService.url=" + DECISION_SERVICE,
+            ),
+            False,
+        ),
+    ],
+)
+def test_notes_authz_existing_service_info(
+    args: tuple[str, ...], warned: bool, tmp_path: Path
+) -> None:
+    """The notes warn if the sidecar may not know the service's ID.
+
+    With a service info of the operator's own (`existingConfigMap`), the
+    sidecar's policy data still take the ID from `serviceInfo.id`; while it
+    is the chart's default, it is likely not the ID that tesk-api sends.
+
+    Args:
+        args: `helm template` arguments on top of mode auth with the sidecar.
+        warned: Whether the notes warn.
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(*AUTH_SIDECAR, *args, tmp_path=tmp_path)
+    assert ("serviceInfo.id is the chart's default, but" in text) is warned
+
+
+def test_authz_null(tmp_path: Path) -> None:
+    """With `authz: null`, the chart fails with a message, not a crash.
+
+    Helm then drops the chart's defaults of `authz` too, so the sidecar has
+    no image; the templates must not fail on the missing maps first.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(*AUTH_SIDECAR, "--set", "authz=null")
+    assert "authz.deploy.image.tag must be set" in error.value.stderr
+    assert "nil pointer" not in error.value.stderr
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        notes(*AUTH_SIDECAR, "--set", "authz=null", tmp_path=tmp_path)
+    assert "nil pointer" not in error.value.stderr
 
 
 def test_auth_values_as_text(tmp_path: Path) -> None:

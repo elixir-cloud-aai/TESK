@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks of the access control of an installation with `auth.mode: auth`
 # and the tes-authz sidecar, with tokens of the mock issuer (`idp.py`):
-# rows of the caller x operation matrix of the TESK auth redesign (TESK#345).
+# rows of the caller x operation matrix of the TESK auth redesign (TESK#345;
+# row numbers as in that matrix, so some are left out).
 # Run by the `auth` case of `.github/actions/install-chart`, against the
 # values of `values.yaml` (next to this script), whose issuer, clients and
 # entitlement are the ones below. Usage:
@@ -94,7 +95,7 @@ expect() {
 
 task() {
   jq -cn --arg image "$1" \
-      '{name: "tesk-auth-smoke", executors: [{image: $image, command: ["true"]}]}'
+      '{name: "tesk-auth-smoke", executors: [{image: $image, command: ["sleep", "600"]}]}'
 }
 
 # create <token> <image> <description>: creates a task, expecting 200, and
