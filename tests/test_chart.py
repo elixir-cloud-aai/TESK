@@ -39,6 +39,7 @@ from tests.helm import (
     get,
     notes,
     render,
+    sidecar,
 )
 
 # What replaces the values of the group model of tesk-api 2.0.0 and earlier,
@@ -305,14 +306,22 @@ DECISION_SERVICE = "https://authz.example.org/access/v1/evaluation"
 # tesk-api 2.1.0, the first release with issuers and a decision service,
 # which mode auth needs (until it is the chart's `appVersion`)
 API_2_1 = ("--set", "tesk.image.tag=2.1.0")
-# The least values with which mode auth renders: tesk-api 2.1.0, an issuer
-# with an audience, and a decision service
-AUTH = (
+# Mode auth with the tes-authz sidecar (the default): tesk-api 2.1.0 and an
+# issuer with an audience
+AUTH_SIDECAR = (
     "--set",
     "auth.mode=auth",
     *API_2_1,
     "--set-json",
     f'auth.issuers=[{{"url": "{ISSUER}", "audiences": ["tesk-portal"]}}]',
+)
+# Mode auth with an external decision service: as `AUTH_SIDECAR`, without
+# the sidecar and with the decision service's URL. Most tests of the access
+# control's variables use it, as they set the URL
+AUTH = (
+    *AUTH_SIDECAR,
+    "--set",
+    "authz.deploy.enabled=false",
     "--set",
     f"authz.decisionService.url={DECISION_SERVICE}",
 )
@@ -346,7 +355,10 @@ AUTH_VALUES: dict[str, Any] = {
         "mode": "auth",
         "issuers": [{"url": ISSUER, "audiences": ["tesk-portal"]}],
     },
-    "authz": {"decisionService": {"url": DECISION_SERVICE}},
+    "authz": {
+        "deploy": {"enabled": False},
+        "decisionService": {"url": DECISION_SERVICE},
+    },
 }
 
 
@@ -575,6 +587,7 @@ AUTH_ALL: dict[str, Any] = {
         "tokenValidator": "jwt",
     },
     "authz": {
+        "deploy": {"enabled": False},
         "decisionService": {
             "url": "http://127.0.0.1:8181/access/v1/evaluation",
             "timeoutSeconds": 3,
@@ -710,6 +723,472 @@ def test_authz_credential_noauth() -> None:
     assert not access_control(env(manifests))
 
 
+# The tes-authz sidecar's URL, policy data and container with the defaults
+SIDECAR_URL = "http://127.0.0.1:8090/access/v1/evaluation"
+SIDECAR_HEALTH = (
+    "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}/health',"
+    " timeout=2) for p in (8090, 8181)]"
+)
+
+
+def policy_data(manifests: list[Manifest]) -> Any:
+    """Get the policy data of the tes-authz sidecar.
+
+    Args:
+        manifests: The rendered objects.
+
+    Returns:
+        The data, parsed from the ConfigMap's `data.json`.
+    """
+    configmap = get(manifests, "ConfigMap", "tesk-authz-policy")
+    return json.loads(configmap["data"]["data.json"])
+
+
+def test_authz_sidecar_defaults() -> None:
+    """With mode auth, tes-authz runs as a sidecar of the API by default.
+
+    tesk-api gets the sidecar's loopback URL; the sidecar listens on the
+    loopback only, with its policy data from a ConfigMap, restricted
+    security context, resources with limits and probes from inside the
+    container (D-409).
+    """
+    assert VALUES["authz"]["deploy"]["enabled"] is True
+    assert VALUES["authz"]["deploy"]["image"] == {
+        "repository": "docker.io/elixircloud/tes-authz",
+        "tag": "0.1.0",
+        "pullPolicy": "",
+    }
+    assert VALUES["authz"]["policy"] == {
+        "entitlementClaim": "eduperson_entitlement",
+        "createEntitlements": [],
+        "imagePrefixes": [],
+    }
+    manifests = render(*AUTH_SIDECAR)
+    assert access_control(env(manifests)) == {
+        "TESK_API_AUTH_ISSUERS_0_URL": ISSUER,
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "tesk-portal",
+        "TESK_API_AUTHZ_DECISIONSERVICE_URL": SIDECAR_URL,
+        "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
+    }
+    probe = {"exec": {"command": ["python", "-c", SIDECAR_HEALTH]}, "timeoutSeconds": 5}
+    assert sidecar(manifests) == {
+        "name": "tes-authz",
+        "image": "docker.io/elixircloud/tes-authz:0.1.0",
+        "env": [
+            {"name": "TES_AUTHZ_HOST", "value": "127.0.0.1"},
+            {"name": "TES_AUTHZ_PORT", "value": "8090"},
+            {"name": "TES_AUTHZ_OPA_PORT", "value": "8181"},
+            {"name": "SHIM_BASE_URL", "value": "http://127.0.0.1:8090"},
+        ],
+        "resources": {
+            "limits": {"cpu": "500m", "memory": "384Mi"},
+            "requests": {"cpu": "50m", "memory": "128Mi"},
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "startupProbe": {**probe, "periodSeconds": 2, "failureThreshold": 30},
+        "livenessProbe": {**probe, "periodSeconds": 20, "failureThreshold": 3},
+        "volumeMounts": [
+            {"name": "authz-policy", "mountPath": "/etc/tes-authz", "readOnly": True}
+        ],
+    }
+    pod = deployment(manifests)["spec"]["template"]
+    assert {
+        "name": "authz-policy",
+        "configMap": {"name": "tesk-authz-policy"},
+    } in pod["spec"]["volumes"]
+    configmap = get(manifests, "ConfigMap", "tesk-authz-policy")
+    # Of the data as the template renders it, without the newline at the
+    # end of the YAML block
+    data = configmap["data"]["data.json"].removesuffix("\n")
+    checksum = hashlib.sha256(data.encode()).hexdigest()
+    assert pod["metadata"]["annotations"]["checksum/authz-policy"] == checksum
+    assert policy_data(manifests) == {
+        "entitlement_claim": "eduperson_entitlement",
+        "members": {"values": [], "prefixes": []},
+        "service_clients": [],
+        "image_prefixes": [],
+        "services": ["uk.ac.ebi.tsc.tesk"],
+    }
+
+
+@pytest.mark.parametrize("args", [(), ("--set", "auth.mode=noauth"), AUTH])
+def test_authz_no_sidecar(args: tuple[str, ...]) -> None:
+    """Without mode auth, or with an external decision service, no sidecar.
+
+    Neither the container nor its policy data; with an external one,
+    tesk-api gets its URL (which the chart requires then, see
+    `test_auth_incomplete`).
+
+    Args:
+        args: `helm template` arguments.
+    """
+    manifests = render(*args)
+    assert sidecar(manifests) is None
+    assert find(manifests, "ConfigMap", "tesk-authz-policy") is None
+    pod = deployment(manifests)["spec"]["template"]
+    assert "checksum/authz-policy" not in pod["metadata"].get("annotations", {})
+    assert "authz-policy" not in [v["name"] for v in pod["spec"]["volumes"]]
+    url = env(manifests).get("TESK_API_AUTHZ_DECISIONSERVICE_URL")
+    assert url == (DECISION_SERVICE if args == AUTH else None)
+
+
+def test_authz_policy_data(tmp_path: Path) -> None:
+    """The policy data come from `authz.policy`, the issuers and the service info.
+
+    Entitlements are exact values (no prefixes); every service client of
+    every issuer is listed with its issuer (tes-authz#36 format), trimmed
+    as tesk-api trims them, also those that accept any audience; the
+    service is the service info's ID, which tesk-api sends as `service_id`.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = {
+        "auth": {
+            "issuers": [
+                {
+                    "url": "https://login.aai.lifescience-ri.eu/oidc/",
+                    "audiences": ["my-portal"],
+                    "serviceClients": [
+                        {"clientId": " my-gateway "},
+                        {"clientId": 12345, "allowAnyAudience": True},
+                    ],
+                },
+                {"url": ISSUER, "audiences": ["other-portal"]},
+                {
+                    "url": "http://localhost:8180/realms/tes",
+                    "serviceClients": [{"clientId": "local-gateway"}],
+                },
+            ],
+        },
+        "authz": {
+            "deploy": {"enabled": True},
+            "decisionService": {"url": "", "claims": ["groups", "entitlements"]},
+            "policy": {
+                "entitlementClaim": "entitlements",
+                "createEntitlements": [
+                    "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu",
+                    " urn:other ",
+                ],
+                "imagePrefixes": ["docker.io/library/", "ghcr.io/my-org/"],
+            },
+        },
+        "serviceInfo": {"id": "org.example.tes"},
+    }
+    manifests = render_auth(tmp_path, values)
+    assert policy_data(manifests) == {
+        "entitlement_claim": "entitlements",
+        "members": {
+            "values": [
+                "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu",
+                "urn:other",
+            ],
+            "prefixes": [],
+        },
+        "service_clients": [
+            {
+                "iss": "https://login.aai.lifescience-ri.eu/oidc/",
+                "client_id": "my-gateway",
+            },
+            {"iss": "https://login.aai.lifescience-ri.eu/oidc/", "client_id": "12345"},
+            {"iss": "http://localhost:8180/realms/tes", "client_id": "local-gateway"},
+        ],
+        "image_prefixes": ["docker.io/library/", "ghcr.io/my-org/"],
+        "services": ["org.example.tes"],
+    }
+    variables = env(manifests)
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == SIDECAR_URL
+    assert variables["TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID"] == (
+        "my-gateway"
+    )
+
+
+def test_authz_policy_reference_format() -> None:
+    """The policy data have the keys of tes-authz's reference policy data.
+
+    The same keys as `config/reference-policy.json` of tes-authz 0.1.0
+    (copied here), so that its policy reads them.
+    """
+    reference: dict[str, Any] = {
+        "entitlement_claim": "eduperson_entitlement",
+        "members": {
+            "values": [
+                "urn:geant:lifescience-ri.eu:group:example-vo#login.aai.lifescience-ri.eu"
+            ],
+            "prefixes": ["urn:geant:lifescience-ri.eu:group:example-vo:"],
+        },
+        "service_clients": [
+            {"iss": "https://login.example.org/oidc/", "client_id": "example-client"}
+        ],
+        "image_prefixes": ["docker.io/library/", "ghcr.io/elixir-cloud-aai/"],
+        "services": ["tes-authz-test"],
+    }
+    data = policy_data(
+        render(
+            *AUTH_SIDECAR,
+            "--set-json",
+            'auth.issuers[0].serviceClients=[{"clientId": "gw"}]',
+        )
+    )
+    assert data.keys() == reference.keys()
+    assert data["members"].keys() == reference["members"].keys()
+    assert data["service_clients"][0].keys() == reference["service_clients"][0].keys()
+
+
+@pytest.mark.parametrize(
+    ("args", "image", "pull_policy"),
+    [
+        (
+            ("--set", "authz.deploy.image.tag=0.1.0@sha256:" + "a" * 64),
+            "docker.io/elixircloud/tes-authz:0.1.0@sha256:" + "a" * 64,
+            None,
+        ),
+        (
+            (
+                "--set",
+                "authz.deploy.image.repository=registry.example.org/tes-authz",
+                "--set",
+                "authz.deploy.image.tag=ci",
+                "--set",
+                "authz.deploy.image.pullPolicy=Never",
+            ),
+            "registry.example.org/tes-authz:ci",
+            "Never",
+        ),
+    ],
+)
+def test_authz_sidecar_image(
+    args: tuple[str, ...], image: str, pull_policy: str | None
+) -> None:
+    """The sidecar's image comes from the values, also with a digest.
+
+    Args:
+        args: `helm template` arguments.
+        image: The expected image.
+        pull_policy: The expected pull policy, if any.
+    """
+    container_ = sidecar(render(*AUTH_SIDECAR, *args))
+    assert container_ is not None
+    assert container_["image"] == image
+    assert container_.get("imagePullPolicy") == pull_policy
+
+
+def test_authz_sidecar_ports() -> None:
+    """Other ports change the sidecar's settings, URL and probes."""
+    manifests = render(
+        *AUTH_SIDECAR,
+        "--set",
+        "authz.deploy.port=9090",
+        "--set-string",
+        "authz.deploy.opaPort=9191",
+    )
+    container_ = sidecar(manifests)
+    assert container_ is not None
+    variables = {var["name"]: var["value"] for var in container_["env"]}
+    assert variables["TES_AUTHZ_PORT"] == "9090"
+    assert variables["TES_AUTHZ_OPA_PORT"] == "9191"
+    assert variables["SHIM_BASE_URL"] == "http://127.0.0.1:9090"
+    assert "for p in (9090, 9191)" in container_["livenessProbe"]["exec"]["command"][2]
+    assert env(manifests)["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == (
+        "http://127.0.0.1:9090/access/v1/evaluation"
+    )
+
+
+def test_authz_sidecar_security_context_resources() -> None:
+    """The sidecar's security context and resources merge with the defaults.
+
+    null removes a field (e.g., on clusters that need a writable root file
+    system), or the whole context.
+    """
+    container_ = sidecar(
+        render(
+            *AUTH_SIDECAR,
+            "--set",
+            "authz.deploy.securityContext.readOnlyRootFilesystem=null",
+            "--set",
+            "authz.deploy.securityContext.runAsUser=65534",
+            "--set",
+            "authz.deploy.resources.limits.cpu=1",
+        )
+    )
+    assert container_ is not None
+    assert container_["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "capabilities": {"drop": ["ALL"]},
+        "runAsUser": 65534,
+    }
+    assert container_["resources"]["limits"] == {"cpu": 1, "memory": "384Mi"}
+    container_ = sidecar(
+        render(
+            *AUTH_SIDECAR,
+            "--set",
+            "authz.deploy.securityContext=null",
+            "--set",
+            "authz.deploy.resources=null",
+        )
+    )
+    assert container_ is not None
+    assert "securityContext" not in container_
+    assert "resources" not in container_
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (
+            {"authz": {"decisionService": {"url": DECISION_SERVICE}}},
+            "authz.decisionService.url is set, but the chart runs tes-authz as a"
+            " sidecar (authz.deploy.enabled)",
+        ),
+        (
+            {"authz": {"decisionService": {"credentialSecret": {"name": "authz"}}}},
+            "authz.decisionService.credentialSecret is set, but the chart runs"
+            " tes-authz as a sidecar",
+        ),
+        (
+            {"authz": {"deploy": {"port": 8080}}},
+            "authz.deploy.port is 8080, the API's port (tesk.port)",
+        ),
+        (
+            {"authz": {"deploy": {"opaPort": 8080}}},
+            "authz.deploy.opaPort is 8080, the API's port (tesk.port)",
+        ),
+        (
+            {"authz": {"deploy": {"port": 8181}}},
+            "authz.deploy.port and authz.deploy.opaPort are both 8181",
+        ),
+        (
+            {"authz": {"deploy": {"image": {"tag": ""}}}},
+            "authz.deploy.image.tag must be set",
+        ),
+        (
+            {"authz": {"policy": {"createEntitlements": ["urn:a b"]}}},
+            "authz.policy.createEntitlements[0] must be non-blank printable ASCII"
+            " without spaces",
+        ),
+        (
+            {
+                "auth": {
+                    "issuers": [
+                        {"url": ISSUER, "serviceClients": [{"clientId": "my gw"}]}
+                    ]
+                }
+            },
+            "auth.issuers[0].serviceClients[0].clientId must be non-blank"
+            " printable ASCII without spaces",
+        ),
+        (
+            {
+                "authz": {
+                    "decisionService": {"claims": ["groups"]},
+                    "policy": {"createEntitlements": ["urn:a"]},
+                }
+            },
+            "authz.policy.entitlementClaim eduperson_entitlement must be one of"
+            " authz.decisionService.claims (groups)",
+        ),
+        (
+            {
+                "authz": {
+                    "decisionService": {"claims": []},
+                    "policy": {"createEntitlements": ["urn:a"]},
+                }
+            },
+            "authz.policy.entitlementClaim eduperson_entitlement must be one of"
+            " authz.decisionService.claims ()",
+        ),
+    ],
+)
+def test_authz_sidecar_invalid(
+    values: dict[str, Any], message: str, tmp_path: Path
+) -> None:
+    """The chart fails on values that the sidecar can't run with.
+
+    The URL and credential of an external decision service, ports that the
+    pod already uses, and policy data that tes-authz would refuse or that
+    no caller could match.
+
+    Args:
+        values: Values on top of mode auth with the sidecar.
+        message: The expected error.
+        tmp_path: A directory for the values file.
+    """
+    sidecar_values = merge(
+        AUTH_VALUES,
+        {"authz": {"deploy": {"enabled": True}, "decisionService": {"url": ""}}},
+    )
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_values(tmp_path, merge(sidecar_values, values))
+    assert message in error.value.stderr
+
+
+@pytest.mark.parametrize("key", ["createEntitlements", "imagePrefixes"])
+def test_authz_policy_external(key: str, tmp_path: Path) -> None:
+    """With an external decision service, the sidecar's policy data fail.
+
+    They would have no effect; the external service has its own policy.
+
+    Args:
+        key: The key of `authz.policy`.
+        tmp_path: A directory for the values file.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_auth(tmp_path, {"authz": {"policy": {key: ["urn:a"]}}})
+    assert f"authz.policy.{key} is set, but the chart runs no tes-authz sidecar" in (
+        error.value.stderr
+    )
+
+
+def test_authz_policy_noauth() -> None:
+    """With mode noauth, the sidecar's values are ignored, as all of `authz`."""
+    manifests = render(
+        "--set-json",
+        'authz.policy.createEntitlements=["urn:a"]',
+        "--set",
+        "authz.deploy.port=8080",
+    )
+    assert sidecar(manifests) is None
+    assert find(manifests, "ConfigMap", "tesk-authz-policy") is None
+
+
+@pytest.mark.parametrize(
+    ("args", "warned"),
+    [
+        ((), True),
+        (("--set-json", 'authz.policy.createEntitlements=["urn:a"]'), False),
+        (
+            ("--set-json", 'auth.issuers[0].serviceClients=[{"clientId": "gw"}]'),
+            False,
+        ),
+        (
+            (
+                "--set",
+                "authz.deploy.enabled=false",
+                "--set",
+                "authz.decisionService.url=" + DECISION_SERVICE,
+            ),
+            False,
+        ),
+    ],
+)
+def test_notes_authz_nobody(
+    args: tuple[str, ...], warned: bool, tmp_path: Path
+) -> None:
+    """The notes warn if the sidecar's policy data let nobody create tasks.
+
+    Args:
+        args: `helm template` arguments on top of mode auth with the sidecar.
+        warned: Whether the notes warn.
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(*AUTH_SIDECAR, *args, tmp_path=tmp_path)
+    assert ("lets nobody create\ntasks" in text) is warned
+
+
 def test_auth_values_as_text(tmp_path: Path) -> None:
     """IDs that YAML reads as numbers or booleans are passed on as text.
 
@@ -736,6 +1215,8 @@ def test_auth_values_as_text(tmp_path: Path) -> None:
         "        - clientId: true\n"
         "  tokenValidator: ''\n"
         "authz:\n"
+        "  deploy:\n"
+        "    enabled: false\n"
         "  decisionService:\n"
         f"    url: {DECISION_SERVICE}\n"
         "    claims: [' entitlements ']\n"
@@ -1000,11 +1481,13 @@ def test_noauth_old_api() -> None:
         ),
         (
             {"authz": {"decisionService": {"url": ""}}},
-            "auth.mode auth needs authz.decisionService.url",
+            "auth.mode auth with authz.deploy.enabled false needs"
+            " authz.decisionService.url",
         ),
         (
             {"authz": {"decisionService": None}},
-            "auth.mode auth needs authz.decisionService.url",
+            "auth.mode auth with authz.deploy.enabled false needs"
+            " authz.decisionService.url",
         ),
         (
             {"authz": {"decisionService": {"claims": ["a", " "]}}},
@@ -1133,7 +1616,19 @@ def test_auth_blank_without_schema(
         {"authz": {"failure": {"create": "open"}}},
         {"authz": {"failure": {"get": "maybe"}}},
         {"authz": {"failure": {"delete": "open"}}},
-        {"authz": {"policy": {}}},
+        {"authz": {"sidecar": {}}},
+        {"authz": {"deploy": {"enabled": "yes"}}},
+        {"authz": {"deploy": {"image": {"digest": "sha256:0"}}}},
+        {"authz": {"deploy": {"image": {"pullPolicy": "Sometimes"}}}},
+        {"authz": {"deploy": {"port": 0}}},
+        {"authz": {"deploy": {"opaPort": 65536}}},
+        {"authz": {"deploy": {"port": "80a"}}},
+        {"authz": {"deploy": {"probes": {}}}},
+        {"authz": {"policy": {"createEntitlements": ["urn:a", " "]}}},
+        {"authz": {"policy": {"imagePrefixes": "docker.io/"}}},
+        {"authz": {"policy": {"imagePrefixes": [""]}}},
+        {"authz": {"policy": {"entitlementClaim": ""}}},
+        {"authz": {"policy": {"members": {"values": ["urn:a"]}}}},
     ],
 )
 def test_auth_schema_invalid(values: dict[str, Any], tmp_path: Path) -> None:
@@ -1378,7 +1873,8 @@ def test_auth_ls_login_example(tmp_path: Path) -> None:
     values = _yaml_block(
         CHART.parents[1] / "docs" / "deployment.md", "### LS Login and other providers"
     )
-    variables = env(render_values(tmp_path, values, *API_2_1))
+    manifests = render_values(tmp_path, values, *API_2_1)
+    variables = env(manifests)
     login = "https://login.aai.lifescience-ri.eu/oidc"
     assert variables["SPRING_PROFILES_ACTIVE"] == "auth"
     assert access_control(variables) == {
@@ -1386,16 +1882,61 @@ def test_auth_ls_login_example(tmp_path: Path) -> None:
         "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "my-portal",
         "TESK_API_AUTH_ISSUERS_0_AUDIENCES_1": "my-swagger-ui",
         "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID": "my-gateway",
-        "TESK_API_AUTHZ_DECISIONSERVICE_URL": (
-            "https://tes-authz.example.org/access/v1/evaluation"
-        ),
+        "TESK_API_AUTHZ_DECISIONSERVICE_URL": SIDECAR_URL,
         "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
     }
+    data = policy_data(manifests)
+    assert data["members"]["values"] == [
+        "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu"
+    ]
+    assert data["service_clients"] == [{"iss": f"{login}/", "client_id": "my-gateway"}]
     assert (
         variables["TESK_API_SWAGGER_OAUTH_AUTHORIZATION_ENDPOINT"]
         == f"{login}/authorize"
     )
     assert variables["TESK_API_SWAGGER_OAUTH_TOKEN_ENDPOINT"] == f"{login}/token"
+
+
+def test_authz_sidecar_example(tmp_path: Path) -> None:
+    """The sidecar example of the deployment guide renders as documented.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = _yaml_block(
+        CHART.parents[1] / "docs" / "deployment.md", "#### The tes-authz sidecar"
+    )
+    manifests = render_values(tmp_path, values, *API_2_1)
+    assert sidecar(manifests) is not None
+    data = policy_data(manifests)
+    assert data["image_prefixes"] == ["docker.io/library/", "ghcr.io/my-org/"]
+    assert data["service_clients"] == [
+        {"iss": "https://login.aai.lifescience-ri.eu/oidc/", "client_id": "my-gateway"}
+    ]
+
+
+def test_authz_external_example(tmp_path: Path) -> None:
+    """The external decision service example of the deployment guide renders.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = merge(
+        {"auth": AUTH_VALUES["auth"]},
+        _yaml_block(
+            CHART.parents[1] / "docs" / "deployment.md",
+            "#### An external decision service",
+        ),
+    )
+    manifests = render_values(tmp_path, values, *API_2_1)
+    assert sidecar(manifests) is None
+    variables = env(manifests)
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == (
+        "https://tes-authz.example.org/access/v1/evaluation"
+    )
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_CREDENTIALFILE"] == (
+        "/etc/tesk/authz/credential"
+    )
 
 
 def test_auth_migration_example(tmp_path: Path) -> None:
