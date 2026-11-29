@@ -305,6 +305,13 @@ auth:
   # How tesk-api validates tokens: `jwt` (the only one now); empty uses
   # tesk-api's default (jwt)
   tokenValidator: ""
+  # Whose tasks a caller sees, with mode auth: `owner` only the ones that it
+  # created (also super admins and team admins), `group` those of its teams
+  # too (team admins) or all (super admins), as before tesk-api 2.1.0. Needs
+  # tesk-api 2.1.0 or later (`tesk.image.tag`); earlier versions ignore this
+  # and behave as `group`. Empty uses tesk-api's default (`owner`); see
+  # https://github.com/elixir-cloud-aai/tesk-api/blob/dev/docs/access-control.md#task-visibility
+  taskVisibility: ""
   # With mode auth: true lets GET /service-info answer without a token, false
   # requires a valid token for it. Needs tesk-api 1.2.0 or later
   # (`tesk.image.tag`); earlier versions ignore this and keep the endpoint

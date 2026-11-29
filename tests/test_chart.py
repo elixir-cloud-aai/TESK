@@ -3125,6 +3125,49 @@ def test_service_info_public(args: tuple[str, ...], expected: str | None) -> Non
     assert env(render(*args)).get("TESK_API_SERVICE_INFO_PUBLIC") == expected
 
 
+VISIBILITY = "TESK_API_AUTHORISATION_TASK_VISIBILITY"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ((), None),
+        (("--set", "auth.taskVisibility="), None),
+        (("--set", "auth.taskVisibility=null"), None),
+        (("--set", "auth.taskVisibility=owner"), "owner"),
+        (("--set", "auth.taskVisibility=group"), "group"),
+    ],
+)
+def test_task_visibility(args: tuple[str, ...], expected: str | None) -> None:
+    """`auth.taskVisibility` is passed on with mode auth, unless it is empty.
+
+    Args:
+        args: More `helm template` arguments.
+        expected: The variable's value, or None if it is left out.
+    """
+    assert env(render(*AUTH, *args)).get(VISIBILITY) == expected
+
+
+@pytest.mark.parametrize("value", ["everyone", "Group", "1"])
+def test_task_visibility_schema_invalid(value: str) -> None:
+    """The schema rejects a task visibility that isn't `owner` or `group`.
+
+    Args:
+        value: The invalid value.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(*AUTH, "--set-string", f"auth.taskVisibility={value}")
+    assert "values don't meet the specifications of the schema" in error.value.stderr
+
+
+def test_task_visibility_noauth() -> None:
+    """With mode noauth, a task visibility fails: nobody has tasks of their own."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--set", "auth.taskVisibility=group")
+    assert "auth.taskVisibility needs auth.mode auth" in error.value.stderr
+    assert VISIBILITY not in env(render("--set", "auth.taskVisibility="))
+
+
 CORS = "TESK_API_CORS_ALLOWED_ORIGINS"
 
 

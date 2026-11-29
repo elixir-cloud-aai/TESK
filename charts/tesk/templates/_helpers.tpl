@@ -986,6 +986,9 @@ have no effect.
 {{- if $issuers -}}
 {{- fail (printf "auth.issuers needs auth.mode auth, not %q: with noauth, all endpoints are open and tesk-api checks no token" $mode) -}}
 {{- end -}}
+{{- if include "tesk.isSet" $auth.taskVisibility -}}
+{{- fail (printf "auth.taskVisibility needs auth.mode auth, not %q: with noauth, all endpoints are open and tasks have no creators to restrict them to" $mode) -}}
+{{- end -}}
 {{- if include "tesk.isSet" $decision.url -}}
 {{- fail (printf "authz.decisionService.url needs auth.mode auth, not %q: tesk-api refuses the settings of the decision service without authentication" $mode) -}}
 {{- end -}}
@@ -1061,6 +1064,9 @@ have no effect.
 {{- with include "tesk.wholeNumber" (dict "value" (get $auth (index $setting 0)) "key" $valueKey "minimum" (index $setting 2) "maximum" (index $setting 3)) -}}
 {{- $variables = append $variables (list (index $setting 1) . $valueKey) -}}
 {{- end -}}
+{{- end -}}
+{{- with trim (toString (default "" $auth.taskVisibility)) -}}
+{{- $variables = append $variables (list "TESK_API_AUTHORISATION_TASK_VISIBILITY" . "auth.taskVisibility") -}}
 {{- end -}}
 {{- with trim (toString (default "" $auth.tokenValidator)) -}}
 {{- $variables = append $variables (list "TESK_API_AUTH_TOKEN_VALIDATOR" . "auth.tokenValidator") -}}

@@ -30,7 +30,11 @@ every caller gets, lists and cancels only the tasks that it created (see
 [Authentication and
 authorisation](deployment.md#authentication-and-authorisation)). With
 `auth.mode: noauth`, nothing changes, unless your values set one of the
-removed values below.
+removed values below. To keep the visibility of tasks of tesk-api 2.0.0 (team
+admins see all tasks of their teams, super admins all tasks), set the new
+value `auth.taskVisibility: group`
+([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)); empty
+uses tesk-api's default, `owner`.
 
 With `auth.mode: auth`, the chart needs tesk-api 2.1.0 or later
 (`tesk.image.tag`), and fails with an older one: tesk-api 2.0.0 doesn't
