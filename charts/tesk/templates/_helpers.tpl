@@ -1235,7 +1235,7 @@ claims that tesk-api sends.
 {{- $clients = append $clients (dict "iss" $url "client_id" $id) -}}
 {{- end -}}
 {{- end -}}
-{{- $serviceId := toString (default dict .Values.serviceInfo).id -}}
+{{- $serviceId := include "tesk.text" (dict "value" (default dict .Values.serviceInfo).id "key" "serviceInfo.id") -}}
 {{- if ne $serviceId (trim $serviceId) -}}
 {{- fail (printf "serviceInfo.id has spaces around it (%q), which the service info keeps and tesk-api sends as is, while the tes-authz sidecar's policy data would trim them: remove them" $serviceId) -}}
 {{- end -}}

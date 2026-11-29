@@ -1119,6 +1119,21 @@ def test_authz_sidecar_security_context_resources() -> None:
             {"serviceInfo": {"id": " org.example.tes"}},
             "serviceInfo.id has spaces around it",
         ),
+        # With a service info of the operator's own, the chart's isn't
+        # rendered, so only the policy data check the ID
+        (
+            {"serviceInfo": {"existingConfigMap": "my-info", "id": None}},
+            "serviceInfo.id must be non-blank printable ASCII",
+        ),
+        (
+            {
+                "serviceInfo": {
+                    "existingConfigMap": "my-info",
+                    "id": 12345678901234567890,
+                }
+            },
+            "serviceInfo.id is a number too large to be exact",
+        ),
     ],
 )
 def test_authz_sidecar_invalid(
