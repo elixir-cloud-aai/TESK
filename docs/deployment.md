@@ -556,7 +556,11 @@ If neither entitlements nor service clients are set, nobody may create
 tasks, and the notes of `helm install` warn. The sidecar reads the data at
 startup: the chart restarts the API's pod when they change (a checksum
 annotation), which interrupts the API briefly, as any rollout with the
-update strategy `Recreate` does.
+update strategy `Recreate` does. With `tesk.strategy.type: RollingUpdate`,
+the old pod keeps serving with the old data until the new one is ready, so
+a revoked entitlement or image prefix still lets callers create tasks
+there for that while; keep the default `Recreate` if changes must apply at
+once.
 
 ```yaml
 auth:
