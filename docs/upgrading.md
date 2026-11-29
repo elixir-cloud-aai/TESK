@@ -25,14 +25,16 @@ the chart runs as a sidecar of the API
 ([#345](https://github.com/elixir-cloud-aai/TESK/issues/345)), with the
 policy data of `authz.policy`, or one that you run yourself
 (`authz.deploy.enabled: false` and `authz.decisionService.url`). The
-group model is gone, without a transition:
+default is now `owner`, without a transition:
 every caller gets, lists and cancels only the tasks that it created (see
 [Authentication and
 authorisation](deployment.md#authentication-and-authorisation)). With
 `auth.mode: noauth`, nothing changes, unless your values set one of the
-removed values below. To keep the visibility of tasks of tesk-api 2.0.0 (team
-admins see all tasks of their teams, super admins all tasks), set the new
-value `auth.taskVisibility: group`
+removed values below.
+
+To keep the visibility of tasks of tesk-api 2.0.0 (team admins see all
+tasks of their teams, super admins all tasks), set the new value
+`auth.taskVisibility: group`
 ([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)); empty
 uses tesk-api's default, `owner`.
 

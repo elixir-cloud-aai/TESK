@@ -326,7 +326,11 @@ AUTH = (
     f"authz.decisionService.url={DECISION_SERVICE}",
 )
 # The prefixes of the variables of the access control of tesk-api 2.1.0
-ACCESS_CONTROL = ("TESK_API_AUTH_", "TESK_API_AUTHZ_")
+ACCESS_CONTROL = (
+    "TESK_API_AUTH_",
+    "TESK_API_AUTHZ_",
+    "TESK_API_AUTHORISATION_TASK_VISIBILITY",
+)
 # The prefixes of the variables of tesk-api 2.0.0 that 2.1.0 refuses
 # (`TESK_API_AUTHORISATION_*`) or ignores (the user info endpoint)
 OLD_ACCESS_CONTROL = ("TESK_API_AUTHORISATION_", "SECURITY_OAUTH2_")
@@ -534,7 +538,11 @@ def test_auth_defaults() -> None:
     variables = env(manifests)
     assert variables["SPRING_PROFILES_ACTIVE"] == "noauth"
     assert not [name for name in variables if name.startswith(ACCESS_CONTROL)]
-    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert not [
+        name
+        for name in variables
+        if name.startswith(OLD_ACCESS_CONTROL) and not name.startswith(ACCESS_CONTROL)
+    ]
     assert VALUES["auth"]["issuers"] == []
     assert VALUES["authz"]["decisionService"]["url"] == ""
     assert VALUES["authz"]["decisionService"]["claims"] == ["eduperson_entitlement"]
@@ -552,7 +560,11 @@ def test_auth_minimal() -> None:
         "TESK_API_AUTHZ_DECISIONSERVICE_URL": DECISION_SERVICE,
         "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
     }
-    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert not [
+        name
+        for name in variables
+        if name.startswith(OLD_ACCESS_CONTROL) and not name.startswith(ACCESS_CONTROL)
+    ]
 
 
 # Every value of the access control, each different from tesk-api's
@@ -585,6 +597,7 @@ AUTH_ALL: dict[str, Any] = {
         "maxTokenAgeSeconds": 3600,
         "timeoutSeconds": 5,
         "tokenValidator": "jwt",
+        "taskVisibility": "group",
     },
     "authz": {
         "deploy": {"enabled": False},
@@ -621,6 +634,7 @@ AUTH_ALL_VARIABLES = {
     "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS": "3600",
     "TESK_API_AUTH_TIMEOUT_SECONDS": "5",
     "TESK_API_AUTH_TOKEN_VALIDATOR": "jwt",
+    "TESK_API_AUTHORISATION_TASK_VISIBILITY": "group",
     "TESK_API_AUTHZ_DECISIONSERVICE_URL": "http://127.0.0.1:8181/access/v1/evaluation",
     "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT": "3",
     "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
@@ -1310,6 +1324,7 @@ def test_auth_values_as_text(tmp_path: Path) -> None:
         "        - clientId: 0\n"
         "        - clientId: true\n"
         "  tokenValidator: ''\n"
+        "  taskVisibility: ''\n"
         "authz:\n"
         "  deploy:\n"
         "    enabled: false\n"
@@ -2058,7 +2073,11 @@ def test_auth_migration_example(tmp_path: Path) -> None:
         variables["TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID"]
         == (before["auth"]["tokenClients"]["clients"][0])
     )
-    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert not [
+        name
+        for name in variables
+        if name.startswith(OLD_ACCESS_CONTROL) and not name.startswith(ACCESS_CONTROL)
+    ]
 
 
 def test_resources() -> None:

@@ -953,8 +953,8 @@ the decision service then, and checks no tokens (the chart's default
 `authz.decisionService.claims` is left out too). The names of the variables
 are only here (and the credential's path, `tesk.authzCredentialPath`).
 
-With mode noauth, fails if `auth.issuers` or `authz.decisionService.url`
-is set, which suggests that mode auth is meant. With mode auth, fails with
+With mode noauth, fails if `auth.issuers`, `auth.taskVisibility` or
+`authz.decisionService.url` is set, which suggests that mode auth is meant. With mode auth, fails with
 tesk-api before 2.1.0 (`tesk.apiBefore`), which has the group model and
 doesn't start with these settings, without an issuer or a decision
 service, and on what tesk-api 2.1.0 refuses at startup: an issuer without
@@ -964,7 +964,7 @@ issuer (after trimming), operations without create, and whole numbers out
 of range. The schema checks the URLs (https, or http to localhost), the
 algorithms, the operations and the failure modes. Values that YAML reads as
 numbers or booleans are passed on as text (`tesk.text`); blank optional
-values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`) leave
+values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`, `taskVisibility`) leave
 tesk-api's defaults.
 
 The decision service is the tes-authz sidecar (`tesk.authzDeploy`), at its
