@@ -325,15 +325,26 @@ AUTH = (
     "--set",
     f"authz.decisionService.url={DECISION_SERVICE}",
 )
-# The prefixes of the variables of the access control of tesk-api 2.1.0
-ACCESS_CONTROL = (
-    "TESK_API_AUTH_",
-    "TESK_API_AUTHZ_",
-    "TESK_API_AUTHORISATION_TASK_VISIBILITY",
-)
+# The variables of the access control of tesk-api 2.1.0: those with these
+# prefixes, and the task visibility (by its exact name: tesk-api 2.1.0
+# refuses other `TESK_API_AUTHORISATION_*` variables)
+ACCESS_CONTROL = ("TESK_API_AUTH_", "TESK_API_AUTHZ_")
+VISIBILITY = "TESK_API_AUTHORISATION_TASK_VISIBILITY"
 # The prefixes of the variables of tesk-api 2.0.0 that 2.1.0 refuses
 # (`TESK_API_AUTHORISATION_*`) or ignores (the user info endpoint)
 OLD_ACCESS_CONTROL = ("TESK_API_AUTHORISATION_", "SECURITY_OAUTH2_")
+
+
+def is_access_control(name: str) -> bool:
+    """Tell whether a variable belongs to the access control of tesk-api 2.1.0.
+
+    Args:
+        name: The variable's name.
+
+    Returns:
+        Whether it has a prefix of `ACCESS_CONTROL` or is `VISIBILITY`.
+    """
+    return name.startswith(ACCESS_CONTROL) or name == VISIBILITY
 
 
 def access_control(variables: dict[str, Any]) -> dict[str, Any]:
@@ -343,13 +354,9 @@ def access_control(variables: dict[str, Any]) -> dict[str, Any]:
         variables: The variables of the API's container.
 
     Returns:
-        Those of `ACCESS_CONTROL`, by name.
+        Those of `is_access_control`, by name.
     """
-    return {
-        name: value
-        for name, value in variables.items()
-        if name.startswith(ACCESS_CONTROL)
-    }
+    return {name: value for name, value in variables.items() if is_access_control(name)}
 
 
 # `AUTH` as values
@@ -537,11 +544,11 @@ def test_auth_defaults() -> None:
     manifests = render()
     variables = env(manifests)
     assert variables["SPRING_PROFILES_ACTIVE"] == "noauth"
-    assert not [name for name in variables if name.startswith(ACCESS_CONTROL)]
+    assert not [name for name in variables if is_access_control(name)]
     assert not [
         name
         for name in variables
-        if name.startswith(OLD_ACCESS_CONTROL) and not name.startswith(ACCESS_CONTROL)
+        if name.startswith(OLD_ACCESS_CONTROL) and not is_access_control(name)
     ]
     assert VALUES["auth"]["issuers"] == []
     assert VALUES["authz"]["decisionService"]["url"] == ""
@@ -563,7 +570,7 @@ def test_auth_minimal() -> None:
     assert not [
         name
         for name in variables
-        if name.startswith(OLD_ACCESS_CONTROL) and not name.startswith(ACCESS_CONTROL)
+        if name.startswith(OLD_ACCESS_CONTROL) and not is_access_control(name)
     ]
 
 
@@ -2082,7 +2089,7 @@ def test_auth_migration_example(tmp_path: Path) -> None:
     assert not [
         name
         for name in variables
-        if name.startswith(OLD_ACCESS_CONTROL) and not name.startswith(ACCESS_CONTROL)
+        if name.startswith(OLD_ACCESS_CONTROL) and not is_access_control(name)
     ]
 
 
@@ -3150,9 +3157,6 @@ def test_service_info_public(args: tuple[str, ...], expected: str | None) -> Non
     assert env(render(*args)).get("TESK_API_SERVICE_INFO_PUBLIC") == expected
 
 
-VISIBILITY = "TESK_API_AUTHORISATION_TASK_VISIBILITY"
-
-
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
@@ -3170,7 +3174,10 @@ def test_task_visibility(args: tuple[str, ...], expected: str | None) -> None:
         args: More `helm template` arguments.
         expected: The variable's value, or None if it is left out.
     """
-    assert env(render(*AUTH, *args)).get(VISIBILITY) == expected
+    variables = env(render(*AUTH, *args))
+    names = [name for name in variables if "VISIBILITY" in name]
+    assert names == ([VISIBILITY] if expected is not None else [])
+    assert variables.get(VISIBILITY) == expected
 
 
 @pytest.mark.parametrize("value", ["everyone", "Group", "1"])
