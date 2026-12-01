@@ -167,7 +167,7 @@ runs no sidecar).
 | --- | --- | --- |
 | `authz.deploy.enabled` | `true` | Runs [tes-authz](https://github.com/elixir-cloud-aai/tes-authz) as a sidecar of the API, on the pod's loopback, with the policy data of `authz.policy` (see [The tes-authz sidecar](deployment.md#the-tes-authz-sidecar)); `false` for an external decision service (`authz.decisionService.url`). |
 | `authz.deploy.image.repository` | `docker.io/elixircloud/tes-authz` | Image repository of tes-authz. |
-| `authz.deploy.image.tag` | `0.1.0` | Release of tes-authz, also with a digest (e.g., `0.1.0@sha256:<digest>`); its policy is that of the release. |
+| `authz.deploy.image.tag` | `0.1.0@sha256:ca01827d9861c9025d381cebc71fdcb105ee876502b1e1a4aaceb365e148fef0` | Release of tes-authz, also with a digest (e.g., `0.1.0@sha256:<digest>`); its policy is that of the release. The default is 0.1.0, pinned by its digest. |
 | `authz.deploy.image.pullPolicy` | `""` | `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default. |
 | `authz.deploy.port` | `8090` | Port of the sidecar's AuthZEN front on the pod's loopback, which tesk-api calls; not `tesk.port` or `authz.deploy.opaPort`. |
 | `authz.deploy.opaPort` | `8181` | Port of the sidecar's OPA on the pod's loopback; not `tesk.port` or `authz.deploy.port`. |

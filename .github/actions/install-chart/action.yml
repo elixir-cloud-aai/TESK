@@ -19,8 +19,7 @@
 # whose tokens (`tests/smoke/auth/idp.py`) the deployment check uses, and
 # the access control is checked by the rows of `tests/smoke/auth/matrix.sh`,
 # with the sidecar and then with a decision service that doesn't answer.
-# `tes-authz-ref` builds the sidecar's image from that commit of tes-authz,
-# for an image that isn't published yet. Used by the `chart-install` job of
+# Used by the `chart-install` job of
 # `ci.yml` (all cases) and by `release.yml` (the default one). Needs a
 # checkout of the repository.
 
@@ -41,11 +40,6 @@ inputs:
       "true" for mode auth with the tes-authz sidecar, a mock issuer and the
       checks of the access control; needs restricted "true"
     default: "false"
-  tes-authz-ref:
-    description: >-
-      A commit of elixir-cloud-aai/tes-authz to build the sidecar's image
-      from (with auth "true"); empty uses the chart's image
-    default: ""
 
 runs:
   using: composite
@@ -60,28 +54,11 @@ runs:
       with:
         version: v0.33.0
         cluster_name: tesk
-    # The sidecar's image from a commit of tes-authz, loaded into the
-    # cluster, while the chart's image isn't published
-    - name: Check out tes-authz
-      if: inputs.auth == 'true' && inputs.tes-authz-ref != ''
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        repository: elixir-cloud-aai/tes-authz
-        ref: ${{ inputs.tes-authz-ref }}
-        path: .tes-authz
-        persist-credentials: false
-    - name: Build tes-authz
-      if: inputs.auth == 'true' && inputs.tes-authz-ref != ''
-      shell: bash
-      run: |
-        docker build --tag docker.io/library/tes-authz:ci .tes-authz
-        kind load docker-image docker.io/library/tes-authz:ci --name tesk
     # The values files of the case, one per line, for every Helm command
     - name: Choose values
       env:
         RESTRICTED: ${{ inputs.restricted }}
         AUTH: ${{ inputs.auth }}
-        TES_AUTHZ_REF: ${{ inputs.tes-authz-ref }}
       shell: bash
       run: |
         list="${RUNNER_TEMP}/chart-values"
@@ -95,18 +72,8 @@ runs:
             exit 1
           fi
           echo tests/smoke/auth/values.yaml >> "${list}"
-          if [[ -n "${TES_AUTHZ_REF}" ]]; then
-            image="${RUNNER_TEMP}/tes-authz-image.yaml"
-            printf '%s\n' 'authz:' '  deploy:' '    image:' \
-                '      repository: docker.io/library/tes-authz' \
-                '      tag: ci' '      pullPolicy: Never' > "${image}"
-            echo "${image}" >> "${list}"
-          fi
         elif [[ "${AUTH}" != false ]]; then
           echo "::error::auth must be true or false, not ${AUTH}"
-          exit 1
-        elif [[ -n "${TES_AUTHZ_REF}" ]]; then
-          echo "::error::tes-authz-ref needs auth true"
           exit 1
         fi
         cat "${list}"

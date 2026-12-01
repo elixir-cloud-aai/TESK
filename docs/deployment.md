@@ -600,8 +600,9 @@ ask the decision service by default), while creating tasks gives `503`
 until it answers again. `kubectl logs deployment/<prefix>-api -c
 tes-authz` shows its log.
 
-The chart pins a release of tes-authz, and its policy is that of the
-release. To pin the image by digest, add the digest to the tag (e.g.,
+The chart pins a release of tes-authz by digest (0.1.0 by default), and
+its policy is that of the release. To use another release or a mirror, set
+`authz.deploy.image` with the digest in the tag (e.g.,
 `authz.deploy.image.tag: "0.1.0@sha256:<digest>"`), and verify it first as
 in tes-authz's [image docs](https://github.com/elixir-cloud-aai/tes-authz/blob/dev/docs/image.md#verify-an-image).
 

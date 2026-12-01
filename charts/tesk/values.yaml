@@ -348,8 +348,10 @@ authz:
     image:
       repository: docker.io/elixircloud/tes-authz
       # A release of tes-authz, also with a digest (e.g.,
-      # 0.1.0@sha256:...); its policy is that of the release
-      tag: 0.1.0
+      # 0.1.0@sha256:...); its policy is that of the release. The default
+      # is 0.1.0, pinned by the digest of its image (verified as in
+      # tes-authz's docs/image.md)
+      tag: 0.1.0@sha256:ca01827d9861c9025d381cebc71fdcb105ee876502b1e1a4aaceb365e148fef0
       # `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default
       pullPolicy: ""
     # Ports of the decision service (its AuthZEN front) and of its OPA, on

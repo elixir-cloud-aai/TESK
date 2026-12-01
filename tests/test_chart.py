@@ -723,7 +723,13 @@ def test_authz_credential_noauth() -> None:
     assert not access_control(env(manifests))
 
 
-# The tes-authz sidecar's URL, policy data and container with the defaults
+# The tes-authz sidecar's URL, policy data and container with the defaults:
+# the image is tes-authz 0.1.0, pinned by the digest of its image index
+# (verified with cosign and `gh attestation verify` as in tes-authz's
+# docs/image.md: signed by its release workflow at refs/tags/v0.1.0)
+SIDECAR_TAG = (
+    "0.1.0@sha256:ca01827d9861c9025d381cebc71fdcb105ee876502b1e1a4aaceb365e148fef0"
+)
 SIDECAR_URL = "http://127.0.0.1:8090/access/v1/evaluation"
 SIDECAR_HEALTH = (
     "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}/health',"
@@ -755,7 +761,7 @@ def test_authz_sidecar_defaults() -> None:
     assert VALUES["authz"]["deploy"]["enabled"] is True
     assert VALUES["authz"]["deploy"]["image"] == {
         "repository": "docker.io/elixircloud/tes-authz",
-        "tag": "0.1.0",
+        "tag": SIDECAR_TAG,
         "pullPolicy": "",
     }
     assert VALUES["authz"]["policy"] == {
@@ -773,7 +779,7 @@ def test_authz_sidecar_defaults() -> None:
     probe = {"exec": {"command": ["python", "-c", SIDECAR_HEALTH]}, "timeoutSeconds": 5}
     assert sidecar(manifests) == {
         "name": "tes-authz",
-        "image": "docker.io/elixircloud/tes-authz:0.1.0",
+        "image": f"docker.io/elixircloud/tes-authz:{SIDECAR_TAG}",
         "env": [
             {"name": "TES_AUTHZ_HOST", "value": "127.0.0.1"},
             {"name": "TES_AUTHZ_PORT", "value": "8090"},

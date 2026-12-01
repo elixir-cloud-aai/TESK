@@ -107,9 +107,8 @@ The workflow `CI` (`.github/workflows/ci.yml`) runs on every pull request to
   only), owners' access to their tasks (also after their entitlement is
   revoked) and nobody else's, wrong audiences, and, after an upgrade to a
   decision service that doesn't answer, `503` on create with the owner's
-  tasks still readable. Until tes-authz 0.1.0 is published, this case
-  builds the sidecar's image from a commit of tes-authz (`tes-authz-ref`
-  in `ci.yml`). The release workflow installs the default case only. The
+  tasks still readable. The sidecar runs the chart's image of tes-authz
+  (`authz.deploy.image`). The release workflow installs the default case only. The
   tests of the check script itself (`tests/test_smoke_deployment.py`, in
   **Test**) run it against a fake TES API, also with a token, and those of
   the mock issuer (`tests/test_smoke_idp.py`) verify its tokens with its
