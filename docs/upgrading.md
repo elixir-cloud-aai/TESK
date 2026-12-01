@@ -141,10 +141,12 @@ upgrade, which stops the old pod first, or keep traffic away from the API
 until `kubectl rollout status deployment/<prefix>-api` reports completion.
 
 The sidecar adds a container to the API's pod, with resources of its own
-(`authz.deploy.resources`: requests of 50m CPU and 128Mi memory, limits of
+(`authz.deploy.resources`: requests of 100m CPU and 128Mi memory, limits of
 500m CPU and 384Mi memory), which count against the namespace's quotas, and
-pulls the image `docker.io/elixircloud/tes-authz` (mirror it, or set
-`authz.deploy.image`, where nodes can't reach Docker Hub). Its policy data
+pulls the image `docker.io/elixircloud/tes-authz` by digest. Where nodes
+can't reach Docker Hub, copy it to a mirror with its digest kept (e.g.,
+`crane copy`) and set `authz.deploy.image.repository`, or set
+`authz.deploy.image.tag` to the mirror's own tag and digest. Its policy data
 are in the ConfigMap `<prefix>-authz-policy`; the chart restarts the API's
 pod when they change.
 

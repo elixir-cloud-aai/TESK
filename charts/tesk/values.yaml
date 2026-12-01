@@ -359,13 +359,15 @@ authz:
     # shares
     port: 8090
     opaPort: 8181
-    # Resources of the sidecar's container (OPA and the front)
+    # Resources of the sidecar's container (OPA and the front). The limits
+    # are at most 5 times the requests, a ratio that LimitRanges (e.g., on
+    # OpenShift clusters) often enforce
     resources:
       limits:
         cpu: 500m
         memory: 384Mi
       requests:
-        cpu: 50m
+        cpu: 100m
         memory: 128Mi
     # Security context of the sidecar's container, which runs with the
     # pod's context (`tesk.podSecurityContext`, e.g., its user): no

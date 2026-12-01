@@ -171,7 +171,7 @@ runs no sidecar).
 | `authz.deploy.image.pullPolicy` | `""` | `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default. |
 | `authz.deploy.port` | `8090` | Port of the sidecar's AuthZEN front on the pod's loopback, which tesk-api calls; not `tesk.port` or `authz.deploy.opaPort`. |
 | `authz.deploy.opaPort` | `8181` | Port of the sidecar's OPA on the pod's loopback; not `tesk.port` or `authz.deploy.port`. |
-| `authz.deploy.resources` | requests 50m CPU, 128Mi memory; limits 500m CPU, 384Mi memory | Resources of the sidecar's container. |
+| `authz.deploy.resources` | requests 100m CPU, 128Mi memory; limits 500m CPU, 384Mi memory | Resources of the sidecar's container; the limits stay within a limit-to-request ratio of 5, which LimitRanges of OpenShift clusters often enforce. |
 | `authz.deploy.securityContext` | no privilege escalation, no capabilities, read-only root file system | Security context of the sidecar's container, merged with the defaults (null removes a field or the whole context); the pod's context (`tesk.podSecurityContext`) applies too. |
 | `authz.policy.entitlementClaim` | `eduperson_entitlement` | The claim with the caller's entitlements; with `createEntitlements`, one of `authz.decisionService.claims`. |
 | `authz.policy.createEntitlements` | `[]` | Entitlements that let a caller create tasks with the sidecar, compared exactly; empty: no user may (only the service clients of `auth.issuers`). Not allowed with `authz.deploy.enabled: false`. |

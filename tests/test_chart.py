@@ -788,7 +788,7 @@ def test_authz_sidecar_defaults() -> None:
         ],
         "resources": {
             "limits": {"cpu": "500m", "memory": "384Mi"},
-            "requests": {"cpu": "50m", "memory": "128Mi"},
+            "requests": {"cpu": "100m", "memory": "128Mi"},
         },
         "securityContext": {
             "allowPrivilegeEscalation": False,
@@ -922,7 +922,7 @@ def test_authz_policy_data(tmp_path: Path) -> None:
 def test_authz_policy_reference_format() -> None:
     """The policy data have the keys of tes-authz's reference policy data.
 
-    The same keys as `config/reference-policy.json` of tes-authz 0.1.0
+    The same keys as `service/reference-policy.json` of tes-authz 0.1.0
     (copied here), so that its policy reads them.
     """
     reference: dict[str, Any] = {
@@ -963,8 +963,8 @@ def test_authz_policy_reference_format() -> None:
     ("args", "image", "pull_policy"),
     [
         (
-            ("--set", "authz.deploy.image.tag=0.1.0@sha256:" + "a" * 64),
-            "docker.io/elixircloud/tes-authz:0.1.0@sha256:" + "a" * 64,
+            ("--set", "authz.deploy.image.tag=0.2.0@sha256:" + "b" * 64),
+            "docker.io/elixircloud/tes-authz:0.2.0@sha256:" + "b" * 64,
             None,
         ),
         (

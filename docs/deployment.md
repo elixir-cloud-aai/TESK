@@ -533,7 +533,7 @@ each other and from `tesk.port` (8080), as the containers of a pod share
 its ports.
 
 The chart renders the policy data into the ConfigMap `<prefix>-authz-policy`
-(key `data.json`, in the format of tes-authz's `config/reference-policy.json`)
+(key `data.json`, in the format of tes-authz's `service/reference-policy.json`)
 from these values:
 
 | Policy data | From | Meaning |
@@ -601,10 +601,12 @@ until it answers again. `kubectl logs deployment/<prefix>-api -c
 tes-authz` shows its log.
 
 The chart pins a release of tes-authz by digest (0.1.0 by default), and
-its policy is that of the release. To use another release or a mirror, set
-`authz.deploy.image` with the digest in the tag (e.g.,
-`authz.deploy.image.tag: "0.1.0@sha256:<digest>"`), and verify it first as
+its policy is that of the release. To use another release, set
+`authz.deploy.image.tag` with the digest in the tag (e.g.,
+`authz.deploy.image.tag: "0.2.0@sha256:<digest>"`), and verify it first as
 in tes-authz's [image docs](https://github.com/elixir-cloud-aai/tes-authz/blob/dev/docs/image.md#verify-an-image).
+For a mirror, copy the image with its digest kept (e.g., `crane copy`)
+and set `authz.deploy.image.repository`.
 
 #### An external decision service
 

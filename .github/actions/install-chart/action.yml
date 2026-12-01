@@ -19,9 +19,8 @@
 # whose tokens (`tests/smoke/auth/idp.py`) the deployment check uses, and
 # the access control is checked by the rows of `tests/smoke/auth/matrix.sh`,
 # with the sidecar and then with a decision service that doesn't answer.
-# Used by the `chart-install` job of
-# `ci.yml` (all cases) and by `release.yml` (the default one). Needs a
-# checkout of the repository.
+# Used by the `chart-install` job of `ci.yml` (all cases) and by
+# `release.yml` (the default one). Needs a checkout of the repository.
 
 name: Install chart
 description: Install the TESK chart on a kind cluster and check the API

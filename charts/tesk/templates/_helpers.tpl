@@ -1194,7 +1194,7 @@ for data with other identifiers, and exits for empty prefixes). Takes
 
 {{/*
 The policy data of the tes-authz sidecar, as JSON, in the format of
-tes-authz's reference policy (`config/reference-policy.json` of tes-authz
+tes-authz's reference policy (`service/reference-policy.json` of tes-authz
 0.1.0): the entitlements of `authz.policy.createEntitlements` as exact
 `members.values` (no prefixes), the service clients of `auth.issuers`
 (`service_clients`: each issuer's URL and client ID, trimmed as tesk-api
