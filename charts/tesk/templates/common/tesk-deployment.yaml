@@ -14,6 +14,14 @@ whole chart */ -}}
 {{- $executorSecurityContext := include "tesk.executorSecurityContext" . -}}
 {{- $serviceInfo := include "tesk.serviceInfo" . -}}
 {{- $authzCredentialSecret := include "tesk.authzCredentialSecret" . -}}
+{{- /* The access control's variables first, as they fail on values that
+the sidecar's templates don't check (e.g., mode auth with an old tesk-api) */ -}}
+{{- $authEnv := include "tesk.authEnv" . -}}
+{{- $authzSidecar := include "tesk.authzSidecar" . -}}
+{{- $authzPolicy := "" -}}
+{{- if $authzSidecar -}}
+{{- $authzPolicy = include "tesk.authzPolicyData" . -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,14 +53,18 @@ spec:
       labels:
         {{- include "tesk.selectorLabels" . | nindent 8 }}
       {{- /* tesk-api reads the executors' ConfigMap only at startup, and
-      the service info at startup and then every hour */}}
-      {{- if or $executorSecurityContext $serviceInfo }}
+      the service info at startup and then every hour; the sidecar reads
+      its policy data at startup only */}}
+      {{- if or $executorSecurityContext $serviceInfo $authzPolicy }}
       annotations:
         {{- with $executorSecurityContext }}
         checksum/executor-config: {{ sha256sum . }}
         {{- end }}
         {{- with $serviceInfo }}
         checksum/service-info: {{ sha256sum . }}
+        {{- end }}
+        {{- with $authzPolicy }}
+        checksum/authz-policy: {{ sha256sum . }}
         {{- end }}
       {{- end }}
     spec:
@@ -211,7 +223,7 @@ spec:
         {{- /* The access control of tesk-api 2.1.0: the issuers and the
         decision service, with mode auth only (tesk.authEnv, which fails on
         what tesk-api wouldn't start with) */}}
-        {{- with include "tesk.authEnv" . }}
+        {{- with $authEnv }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- /* Null leaves tesk-api's default (off). tesk-api stops at
@@ -286,6 +298,10 @@ spec:
         {{- end }}
         ports:
         - containerPort: {{ $tesk.port }}
+      {{- /* The decision service tes-authz, on the pod's loopback */}}
+      {{- with $authzSidecar }}
+      {{- . | nindent 6 }}
+      {{- end }}
       volumes:
       - name: service-info
         configMap:
@@ -297,6 +313,13 @@ spec:
           items:
           - key: {{ default "credential" (toString (default "" .Values.authz.decisionService.credentialSecret.key)) | quote }}
             path: {{ base (include "tesk.authzCredentialPath" .) }}
+      {{- end }}
+      {{- if $authzSidecar }}
+      - name: authz-policy
+        configMap:
+          name: {{ include "tesk.authzPolicyName" . | quote }}
+      - name: authz-no-token
+        emptyDir: {}
       {{- end }}
       {{- with $tesk.podSecurityContext }}
       securityContext:

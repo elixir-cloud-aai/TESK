@@ -418,13 +418,15 @@ two things, without which the chart fails:
   issuer (signature, issuer, audience, type `at+jwt`, expiry and age), and
   no longer sends tokens to the provider's user info endpoint to validate
   them.
-- **A decision service** (`authz.decisionService.url`): an [OpenID AuthZEN
+- **A decision service**: an [OpenID AuthZEN
   1.0](https://openid.net/specs/authorization-api-1_0.html) Access
-  Evaluation endpoint, e.g.,
-  [tes-authz](https://github.com/elixir-cloud-aai/tes-authz), which decides
-  who may create tasks. tesk-api asks it for every task that a caller
-  creates; without an answer in time, creating a task fails (`503`), never
-  open.
+  Evaluation endpoint, which decides who may create tasks. By default, the
+  chart runs [tes-authz](https://github.com/elixir-cloud-aai/tes-authz) as
+  a sidecar of the API, with the policy data of `authz.policy` (who may
+  create tasks); with `authz.deploy.enabled: false`, you run one yourself
+  and set its URL (`authz.decisionService.url`). tesk-api asks it for
+  every task that a caller creates; without an answer in time, creating a
+  task fails (`503`), never open.
 
 There is no group model any more: every caller, user or service, gets,
 lists and cancels only the tasks that it created, unless you let the
@@ -440,8 +442,9 @@ for all values.
 
 For [LS Login](https://lifescience-ri.eu/ls-login/), with a portal and the
 Swagger UI through which users get tokens, a gateway that calls TESK with
-tokens of its own, and a decision service that decides by the
-entitlements of the users. The Swagger UI's endpoints are in LS Login's
+tokens of its own, and the tes-authz sidecar, which lets the members of a
+group create tasks, by their entitlements. The Swagger UI's endpoints are
+in LS Login's
 [discovery
 document](https://login.aai.lifescience-ri.eu/oidc/.well-known/openid-configuration):
 
@@ -460,8 +463,10 @@ auth:
     authorizationEndpoint: https://login.aai.lifescience-ri.eu/oidc/authorize
     tokenEndpoint: https://login.aai.lifescience-ri.eu/oidc/token
 authz:
-  decisionService:
-    url: https://tes-authz.example.org/access/v1/evaluation
+  policy:
+    # The members of this group may create tasks, and so may my-gateway
+    createEntitlements:
+      - "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu"
 ```
 
 A user's token is accepted if its `aud` is or contains one of the
@@ -473,9 +478,8 @@ the token or else from the issuer's user info endpoint; LS Login releases
 entitlements there only to clients with the scope `eduperson_entitlement`,
 so your front ends need that scope when they get tokens for users. The
 policy of the decision service then decides, e.g., that members of a group
-named in `eduperson_entitlement` may create tasks; see the docs of
-[tes-authz](https://github.com/elixir-cloud-aai/tes-authz) for its
-policies.
+named in `eduperson_entitlement` may create tasks (see [Decision
+service](#decision-service)).
 
 The defaults of tesk-api fit LS Login's tokens: signed with `RS256` (or
 `ES256`; other asymmetric algorithms with `auth.algorithms`), with the
@@ -501,18 +505,121 @@ provider allows it for public clients) with your provider, put its ID into
 
 ### Decision service
 
-tesk-api asks the decision service (`authz.decisionService.url`) once for
-every task that a caller creates, with the caller's issuer, subject,
-client ID, scopes and the claims of `authz.decisionService.claims`, and a
-summary of the task (name, tags, resources, images, and the URLs of inputs
-and outputs without credentials or queries; never commands, environments
-or input contents), and creates the task only if it allows it. The
-caller's token is never sent to it. A later version of the chart can
-run tes-authz as a sidecar of tesk-api, at a `localhost` URL. Until then,
-deploy the decision service yourself at an `https://` URL that the API's
-pod can reach (e.g., a Service with TLS in the same namespace, or an
-Ingress): plain `http://` is allowed only to `localhost`, `127.0.0.1` and
-`[::1]`, so an in-cluster Service name with `http://` fails.
+tesk-api asks the decision service once for every task that a caller
+creates, with the caller's issuer, subject, client ID, scopes and the
+claims of `authz.decisionService.claims`, and a summary of the task (name,
+tags, resources, images, and the URLs of inputs and outputs without
+credentials or queries; never commands, environments or input contents),
+and creates the task only if it allows it. The caller's token is never
+sent to it. By default, the chart runs
+[tes-authz](https://github.com/elixir-cloud-aai/tes-authz) as a sidecar of
+the API, which decides with the policy data of your values; you can also
+run a decision service yourself.
+
+#### The tes-authz sidecar
+
+With `auth.mode: auth` and `authz.deploy.enabled: true` (the default), the
+API's pod has a second container, `tes-authz`: tes-authz's reference
+decision service (OPA with its reference policy, behind an AuthZEN front),
+from the image `docker.io/elixircloud/tes-authz` of a release
+(`authz.deploy.image`). It listens on the pod's loopback only (port
+`authz.deploy.port`, 8090, and its OPA on `authz.deploy.opaPort`, 8181),
+where tesk-api reaches it at `http://127.0.0.1:8090/access/v1/evaluation`:
+nothing outside the pod can ask or change it, so it needs no Service, no
+NetworkPolicy and no credential, and the chart sets tesk-api's URL itself
+(it fails if `authz.decisionService.url` or
+`authz.decisionService.credentialSecret` is set). The ports must differ from
+each other and from `tesk.port` (8080), as the containers of a pod share
+its ports.
+
+The chart renders the policy data into the ConfigMap `<prefix>-authz-policy`
+(key `data.json`, in the format of tes-authz's `service/reference-policy.json`)
+from these values:
+
+| Policy data | From | Meaning |
+| --- | --- | --- |
+| `members.values` | `authz.policy.createEntitlements` | A caller with one of these values in its claim `authz.policy.entitlementClaim` (by default `eduperson_entitlement`) may create tasks; values are compared exactly. Empty (the default): no user may. |
+| `entitlement_claim` | `authz.policy.entitlementClaim` | The claim with the entitlements; it must be one of `authz.decisionService.claims`, the claims that tesk-api sends (the chart fails otherwise). |
+| `service_clients` | `auth.issuers[].serviceClients` | Each service client, with its issuer: its own tokens may create tasks without an entitlement (see [Tokens of services](#tokens-of-services)). The same list as for authentication, so the two stay in step. |
+| `image_prefixes` | `authz.policy.imagePrefixes` | Every executor image of a task must start with one of these (e.g., `docker.io/library/`); empty (the default) allows any image. |
+| `services` | `serviceInfo.id` | The ID that tesk-api sends as the service's: with `serviceInfo.existingConfigMap`, set `serviceInfo.id` to the ID in your ConfigMap, or the sidecar denies every request. |
+
+With this policy, every caller gets, lists and cancels its own tasks,
+also after its entitlement is revoked, and nobody else's; there are no
+admins (see tes-authz's [reference
+policy](https://github.com/elixir-cloud-aai/tes-authz/blob/dev/docs/operators.md#reference-policy)).
+The values must be printable ASCII without spaces (the chart fails
+otherwise, as tes-authz would deny every request); entitlements of LS Login
+look like
+`urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu`.
+If neither entitlements nor service clients are set, nobody may create
+tasks, and the notes of `helm install` warn. The sidecar reads the data at
+startup: the chart restarts the API's pod when they change (a checksum
+annotation), which interrupts the API briefly, as any rollout with the
+update strategy `Recreate` does. With `tesk.strategy.type: RollingUpdate`,
+the old pod keeps serving with the old data until the new one is ready, so
+a revoked entitlement or image prefix still lets callers create tasks
+there for that while; keep the default `Recreate` if changes must apply at
+once.
+
+```yaml
+auth:
+  mode: auth
+  issuers:
+    - url: https://login.aai.lifescience-ri.eu/oidc/
+      audiences: [my-portal]
+      serviceClients:
+        - clientId: my-gateway
+authz:
+  policy:
+    createEntitlements:
+      - "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu"
+    imagePrefixes:
+      - docker.io/library/
+      - ghcr.io/my-org/
+```
+
+To decide by other rules (e.g., subgroups by prefix, or more than the owner
+rule with [further operations](#further-operations)), run tes-authz with a
+policy of your own as an external decision service (below).
+
+The sidecar runs with the pod's security context
+(`tesk.podSecurityContext`, e.g., its user, or none on OpenShift) and a
+restricted container context of its own (`authz.deploy.securityContext`:
+no privilege escalation, no capabilities, read-only root file system), so
+it meets the `restricted` Pod Security Standard (see [Restricted namespaces
+and quotas](#restricted-namespaces-and-quotas)); its resources
+(`authz.deploy.resources`) have CPU and memory limits. Its startup and
+liveness probes run in the container and ask the front and OPA for their
+health with the image's Python, so an image of your own
+(`authz.deploy.image`) needs `python` on its path. The sidecar doesn't get
+the pod's service account token, which may create jobs: tes-authz doesn't
+use the Kubernetes API. It has no readiness probe: if the sidecar restarts, the API's pod
+stays ready, and getting, listing and cancelling tasks go on (they don't
+ask the decision service by default), while creating tasks gives `503`
+until it answers again. `kubectl logs deployment/<prefix>-api -c
+tes-authz` shows its log.
+
+The chart pins a release of tes-authz by digest (0.1.0 by default), and
+its policy is that of the release. To use another release, set
+`authz.deploy.image.tag` with the digest in the tag (e.g.,
+`authz.deploy.image.tag: "0.2.0@sha256:<digest>"`), and verify it first as
+in tes-authz's [image docs](https://github.com/elixir-cloud-aai/tes-authz/blob/dev/docs/image.md#verify-an-image).
+For a mirror, copy the image with its digest kept (e.g., `crane copy`)
+and set `authz.deploy.image.repository`.
+
+#### An external decision service
+
+With `authz.deploy.enabled: false`, the chart runs no sidecar and renders
+no policy data (it fails if `authz.policy.createEntitlements` or
+`imagePrefixes` is set then): deploy the decision service yourself, e.g.,
+tes-authz with a policy of your own, and set its URL
+(`authz.decisionService.url`), at an `https://` URL that the API's pod can
+reach (e.g., a Service with TLS in the same namespace, or an Ingress):
+plain `http://` is allowed only to `localhost`, `127.0.0.1` and `[::1]`,
+so an in-cluster Service name with `http://` fails. List the service
+clients of `auth.issuers` in its policy data too, if they may create
+tasks.
 
 If the decision service requires a credential, put it into a Secret in the
 release's namespace and name it in `authz.decisionService.credentialSecret`
@@ -528,6 +635,8 @@ kubectl create secret generic tesk-authz-credential --namespace tesk \
 
 ```yaml
 authz:
+  deploy:
+    enabled: false
   decisionService:
     url: https://tes-authz.example.org/access/v1/evaluation
     credentialSecret:
@@ -535,10 +644,11 @@ authz:
 ```
 
 `authz.decisionService.timeoutSeconds` (1 to 60, tesk-api's default 2) is
-the time that a decision may take. With `auth.mode: noauth`, the chart
-fails if `authz.decisionService.url` is set, as tesk-api doesn't start with
-a decision service but without authentication, and ignores the other
-values of `authz`.
+the time that a decision may take, with the sidecar or an external
+service. With `auth.mode: noauth`, the chart fails if
+`authz.decisionService.url` is set, as tesk-api doesn't start with a
+decision service but without authentication, and ignores the other values
+of `authz` (it runs no sidecar).
 
 ### Further operations
 
@@ -577,7 +687,10 @@ the issuer's `audiences`.
 
 A listed client is a caller like any user: whether it may create tasks is
 up to the decision service, which gets its client ID, and it gets, lists
-and cancels only the tasks that it created. A gateway that runs tasks for
+and cancels only the tasks that it created. The tes-authz sidecar lets
+every listed client create tasks, as the chart lists them in its policy
+data (see [The tes-authz sidecar](#the-tes-authz-sidecar)); an external
+decision service needs them in its own policy data. A gateway that runs tasks for
 its users runs all of them as its client, and decides itself which of its
 users may see and cancel which task.
 
@@ -716,7 +829,9 @@ Standard](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 a non-root user, the `RuntimeDefault` (or `Localhost`) seccomp profile, no
 privilege escalation and no capabilities. The API's pod meets the standard
 with the chart's defaults, and so do the filers' pods of taskmaster 0.12.0;
-the taskmasters' and the executors' pods need these values. Without them,
+the taskmasters' and the executors' pods need these values (the tes-authz
+sidecar, with `auth.mode: auth`, meets the standard and has CPU and memory
+limits by default). Without them,
 the taskmaster's job is created but never gets a pod, and the task stays
 `QUEUED` (the job's events name the reason). Namespaces with a
 `ResourceQuota` on `limits.cpu` (or `requests.cpu`) refuse containers

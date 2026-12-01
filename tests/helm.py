@@ -133,6 +133,24 @@ def deployment(manifests: list[Manifest]) -> Manifest:
     return deployments[0]
 
 
+def containers(manifests: list[Manifest]) -> list[dict[str, Any]]:
+    """Get the containers of the Deployment.
+
+    The API's container comes first, followed by the tes-authz sidecar if
+    the chart runs it (`auth.mode: auth` with `authz.deploy.enabled`).
+
+    Args:
+        manifests: The rendered objects.
+
+    Returns:
+        The containers, in order.
+    """
+    pod = deployment(manifests)["spec"]["template"]["spec"]
+    result: list[dict[str, Any]] = pod["containers"]
+    assert [c["name"] for c in result] in (["tesk-api"], ["tesk-api", "tes-authz"])
+    return result
+
+
 def container(manifests: list[Manifest]) -> dict[str, Any]:
     """Get the API container of the Deployment.
 
@@ -142,10 +160,20 @@ def container(manifests: list[Manifest]) -> dict[str, Any]:
     Returns:
         The container.
     """
-    pod = deployment(manifests)["spec"]["template"]["spec"]
-    containers: list[dict[str, Any]] = pod["containers"]
-    assert [c["name"] for c in containers] == ["tesk-api"]
-    return containers[0]
+    return containers(manifests)[0]
+
+
+def sidecar(manifests: list[Manifest]) -> dict[str, Any] | None:
+    """Get the tes-authz sidecar of the Deployment.
+
+    Args:
+        manifests: The rendered objects.
+
+    Returns:
+        The container, or `None` if the chart doesn't run it.
+    """
+    found = containers(manifests)[1:]
+    return found[0] if found else None
 
 
 def env(manifests: list[Manifest]) -> dict[str, Any]:

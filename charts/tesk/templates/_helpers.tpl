@@ -654,6 +654,30 @@ while setting up a federation only; see
 https://tesk.readthedocs.io/en/latest/deployment/#tokens-of-services
 {{- end }}
 {{- end }}
+{{- /* The tes-authz sidecar's policy data lets nobody create tasks: no
+entitlements and no service clients */ -}}
+{{- if include "tesk.authzDeploy" . -}}
+{{- $clients := list -}}
+{{- range $issuer := default list .Values.auth.issuers -}}
+{{- $clients = concat $clients (default list (default dict $issuer).serviceClients) -}}
+{{- end -}}
+{{- $serviceInfo := default dict .Values.serviceInfo -}}
+{{- if and (include "tesk.isSet" $serviceInfo.existingConfigMap) (eq (toString $serviceInfo.id) "uk.ac.ebi.tsc.tesk") }}
+
+WARNING: serviceInfo.id is the chart's default, but the service info comes
+from serviceInfo.existingConfigMap. The tes-authz sidecar lets callers
+create tasks only for serviceInfo.id, so set it to the ID in your
+ConfigMap, or callers get 403 on creating tasks.
+{{- end }}
+{{- if not (or (default dict (default dict .Values.authz).policy).createEntitlements $clients) }}
+
+WARNING: the decision service (the tes-authz sidecar) lets nobody create
+tasks: authz.policy.createEntitlements is empty, and auth.issuers lists no
+serviceClients. Callers get 403 on creating tasks. List the entitlements
+of those who may create tasks; see
+https://tesk.readthedocs.io/en/latest/deployment/#decision-service
+{{- end }}
+{{- end }}
 {{- /* What exposes the API outside the cluster: the Ingress, the
 OpenShift Route (as in openshift/oc-route.yaml) and a NodePort or
 LoadBalancer Service */ -}}
@@ -942,6 +966,14 @@ algorithms, the operations and the failure modes. Values that YAML reads as
 numbers or booleans are passed on as text (`tesk.text`); blank optional
 values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`) leave
 tesk-api's defaults.
+
+The decision service is the tes-authz sidecar (`tesk.authzDeploy`), at its
+loopback URL (`tesk.authzSidecarUrl`); then the chart fails if
+`authz.decisionService.url` or a credential is set, which are for an
+external decision service. Without the sidecar, it fails without
+`authz.decisionService.url`, and if the sidecar's policy data
+(`authz.policy.createEntitlements`, `imagePrefixes`) is set, which would
+have no effect.
 */}}
 {{- define "tesk.authEnv" -}}
 {{- $auth := default dict .Values.auth -}}
@@ -1034,8 +1066,24 @@ tesk-api's defaults.
 {{- $variables = append $variables (list "TESK_API_AUTH_TOKEN_VALIDATOR" . "auth.tokenValidator") -}}
 {{- end -}}
 {{- $decisionUrl := trim (toString (default "" $decision.url)) -}}
+{{- if include "tesk.authzDeploy" . -}}
+{{- if $decisionUrl -}}
+{{- fail (printf "authz.decisionService.url is set, but the chart runs tes-authz as a sidecar (authz.deploy.enabled), whose URL it sets: set authz.deploy.enabled false for an external decision service, or leave the URL empty; see %s" $guide) -}}
+{{- end -}}
+{{- if include "tesk.authzCredentialSecret" . -}}
+{{- fail (printf "authz.decisionService.credentialSecret is set, but the chart runs tes-authz as a sidecar (authz.deploy.enabled), which only its own pod reaches and which takes no credential: leave the Secret's name empty, or set authz.deploy.enabled false for an external decision service; see %s" $guide) -}}
+{{- end -}}
+{{- $decisionUrl = include "tesk.authzSidecarUrl" . -}}
+{{- else -}}
 {{- if not $decisionUrl -}}
-{{- fail (printf "auth.mode auth needs authz.decisionService.url: a decision service (OpenID AuthZEN, e.g., tes-authz) decides who may create tasks, and tesk-api doesn't start without one; see %s" $guide) -}}
+{{- fail (printf "auth.mode auth with authz.deploy.enabled false needs authz.decisionService.url: an external decision service (OpenID AuthZEN, e.g., tes-authz) decides who may create tasks, and tesk-api doesn't start without one; see %s" $guide) -}}
+{{- end -}}
+{{- $policy := default dict $authz.policy -}}
+{{- range $key := list "createEntitlements" "imagePrefixes" -}}
+{{- if get $policy $key -}}
+{{- fail (printf "authz.policy.%s is set, but the chart runs no tes-authz sidecar (authz.deploy.enabled false): it is the sidecar's policy data; set the policy of your external decision service there instead" $key) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- $variables = append $variables (list "TESK_API_AUTHZ_DECISIONSERVICE_URL" $decisionUrl "authz.decisionService.url") -}}
 {{- with include "tesk.wholeNumber" (dict "value" $decision.timeoutSeconds "key" "authz.decisionService.timeoutSeconds" "minimum" 1 "maximum" 60) -}}
@@ -1078,6 +1126,192 @@ which the chart mounts it (`tesk.authzCredentialSecret`).
 */}}
 {{- define "tesk.authzCredentialPath" -}}
 /etc/tesk/authz/credential
+{{- end -}}
+
+{{/*
+"true" if the chart runs tes-authz as a sidecar of the API's pod: with
+mode auth and `authz.deploy.enabled` (true by default); empty otherwise.
+*/}}
+{{- define "tesk.authzDeploy" -}}
+{{- if eq (toString .Values.auth.mode) "auth" -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
+{{- if ne (toString (dig "enabled" true $deploy)) "false" -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "tesk.authzPolicyName" -}}
+{{- include "tesk.fullname" . }}-authz-policy
+{{- end -}}
+
+{{/*
+The ports of the tes-authz sidecar (`authz.deploy.port` and `opaPort`), as
+JSON (`port`, `opaPort`). Fails if they are the same, or one of them is
+the API's port (`tesk.port`): the containers of a pod share its ports, so
+the sidecar or the API wouldn't start.
+*/}}
+{{- define "tesk.authzPorts" -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
+{{- $port := int64 (include "tesk.wholeNumber" (dict "value" (default 8090 $deploy.port) "key" "authz.deploy.port" "minimum" 1 "maximum" 65535)) -}}
+{{- $opaPort := int64 (include "tesk.wholeNumber" (dict "value" (default 8181 $deploy.opaPort) "key" "authz.deploy.opaPort" "minimum" 1 "maximum" 65535)) -}}
+{{- $apiPort := int64 .Values.tesk.port -}}
+{{- if eq $port $opaPort -}}
+{{- fail (printf "authz.deploy.port and authz.deploy.opaPort are both %d: the sidecar needs two ports" $port) -}}
+{{- end -}}
+{{- range $key, $value := dict "port" $port "opaPort" $opaPort -}}
+{{- if eq $value $apiPort -}}
+{{- fail (printf "authz.deploy.%s is %d, the API's port (tesk.port): the containers of a pod share its ports" $key $value) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "port" $port "opaPort" $opaPort) -}}
+{{- end -}}
+
+{{/*
+The URL of the tes-authz sidecar's AuthZEN evaluation endpoint, on the
+pod's loopback (127.0.0.1, where the sidecar listens; not `localhost`,
+which may resolve to ::1 first).
+*/}}
+{{- define "tesk.authzSidecarUrl" -}}
+{{- $ports := include "tesk.authzPorts" . | fromJson -}}
+{{- printf "http://127.0.0.1:%d/access/v1/evaluation" (int64 $ports.port) -}}
+{{- end -}}
+
+{{/*
+A value of `authz.policy` or of an issuer for the policy data of the
+tes-authz sidecar, as text, trimmed: non-blank printable ASCII without
+spaces, as tes-authz accepts in its policy data (it denies every request
+for data with other identifiers, and exits for empty prefixes). Takes
+`value` and `key`; fails on other values, naming the key.
+*/}}
+{{- define "tesk.authzPolicyText" -}}
+{{- $text := trim (include "tesk.text" (dict "value" .value "key" .key)) -}}
+{{- if not (regexMatch "^[!-~]+$" $text) -}}
+{{- fail (printf "%s must be non-blank printable ASCII without spaces (for the policy data of tes-authz), not %q" .key $text) -}}
+{{- end -}}
+{{- $text -}}
+{{- end -}}
+
+{{/*
+The policy data of the tes-authz sidecar, as JSON, in the format of
+tes-authz's reference policy (`service/reference-policy.json` of tes-authz
+0.1.0): the entitlements of `authz.policy.createEntitlements` as exact
+`members.values` (no prefixes), the service clients of `auth.issuers`
+(`service_clients`: each issuer's URL and client ID, trimmed as tesk-api
+trims them), `authz.policy.imagePrefixes`, and the service info's ID
+(`services`), which tesk-api sends as `service_id` (with
+`serviceInfo.existingConfigMap`, `serviceInfo.id` must be the ID in that
+ConfigMap). Fails on blank values, on spaces around `serviceInfo.id`
+(which the service info keeps), and if `createEntitlements` is set but
+its claim isn't one of `authz.decisionService.claims`, which are the only
+claims that tesk-api sends.
+*/}}
+{{- define "tesk.authzPolicyData" -}}
+{{- $authz := default dict .Values.authz -}}
+{{- $policy := default dict $authz.policy -}}
+{{- $claim := include "tesk.authzPolicyText" (dict "value" (default "eduperson_entitlement" $policy.entitlementClaim) "key" "authz.policy.entitlementClaim") -}}
+{{- $entitlements := list -}}
+{{- range $k, $value := default list $policy.createEntitlements -}}
+{{- $entitlements = append $entitlements (include "tesk.authzPolicyText" (dict "value" $value "key" (printf "authz.policy.createEntitlements[%d]" $k))) -}}
+{{- end -}}
+{{- if $entitlements -}}
+{{- $claims := list -}}
+{{- range $c := default list (default dict $authz.decisionService).claims -}}
+{{- $claims = append $claims (trim (toString $c)) -}}
+{{- end -}}
+{{- if not (has $claim $claims) -}}
+{{- fail (printf "authz.policy.entitlementClaim %s must be one of authz.decisionService.claims (%s): tesk-api sends only those to the decision service, so no caller would have the entitlements of authz.policy.createEntitlements" $claim (join ", " $claims)) -}}
+{{- end -}}
+{{- end -}}
+{{- $prefixes := list -}}
+{{- range $k, $value := default list $policy.imagePrefixes -}}
+{{- $prefixes = append $prefixes (include "tesk.authzPolicyText" (dict "value" $value "key" (printf "authz.policy.imagePrefixes[%d]" $k))) -}}
+{{- end -}}
+{{- $clients := list -}}
+{{- range $i, $issuer := default list .Values.auth.issuers -}}
+{{- range $j, $client := default list $issuer.serviceClients -}}
+{{- $url := include "tesk.authzPolicyText" (dict "value" $issuer.url "key" (printf "auth.issuers[%d].url" $i)) -}}
+{{- $id := include "tesk.authzPolicyText" (dict "value" (default dict $client).clientId "key" (printf "auth.issuers[%d].serviceClients[%d].clientId" $i $j)) -}}
+{{- $clients = append $clients (dict "iss" $url "client_id" $id) -}}
+{{- end -}}
+{{- end -}}
+{{- $serviceId := include "tesk.text" (dict "value" (default dict .Values.serviceInfo).id "key" "serviceInfo.id") -}}
+{{- if ne $serviceId (trim $serviceId) -}}
+{{- fail (printf "serviceInfo.id has spaces around it (%q), which the service info keeps and tesk-api sends as is, while the tes-authz sidecar's policy data would trim them: remove them" $serviceId) -}}
+{{- end -}}
+{{- $service := include "tesk.authzPolicyText" (dict "value" $serviceId "key" "serviceInfo.id") -}}
+{{- toPrettyJson (dict
+  "entitlement_claim" $claim
+  "members" (dict "values" $entitlements "prefixes" list)
+  "service_clients" $clients
+  "image_prefixes" $prefixes
+  "services" (list $service)) -}}
+{{- end -}}
+
+{{/*
+The tes-authz sidecar's container, as YAML (an entry of `containers`), with
+the sidecar only (`tesk.authzDeploy`); empty otherwise. It listens on the
+pod's loopback only (`TES_AUTHZ_HOST`), where tesk-api reaches it and
+nothing outside the pod does, so it needs no credential, Service or
+NetworkPolicy. Kubelet's HTTP probes can't reach the loopback: the probes
+run in the container and ask the front and OPA for their health with the
+image's Python (as in tes-authz's docs, "As a sidecar"). An empty volume
+hides the pod's service account token from the sidecar. It has no readiness probe, so that the
+API's pod stays ready while the sidecar restarts (getting, listing and
+cancelling tasks don't ask the decision service by default; creating tasks
+gives 503 until it answers again). Its startup probe holds the pod's
+readiness until it has started, so that `helm install --wait` waits for
+it.
+*/}}
+{{- define "tesk.authzSidecar" -}}
+{{- if include "tesk.authzDeploy" . -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
+{{- $image := default dict $deploy.image -}}
+{{- $tag := include "tesk.text" (dict "value" $image.tag "key" "authz.deploy.image.tag") | trim -}}
+{{- if not $tag -}}
+{{- fail "authz.deploy.image.tag must be set: a release of tes-authz" -}}
+{{- end -}}
+{{- $ports := include "tesk.authzPorts" . | fromJson -}}
+{{- $port := int64 $ports.port -}}
+{{- $opaPort := int64 $ports.opaPort -}}
+{{- $health := printf "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}/health', timeout=2) for p in (%d, %d)]" $port $opaPort -}}
+{{- $probe := dict "exec" (dict "command" (list "python" "-c" $health)) "timeoutSeconds" 5 -}}
+- name: tes-authz
+  image: {{ printf "%s:%s" (default "docker.io/elixircloud/tes-authz" $image.repository) $tag | quote }}
+  {{- with $image.pullPolicy }}
+  imagePullPolicy: {{ . }}
+  {{- end }}
+  env:
+  - name: TES_AUTHZ_HOST
+    value: 127.0.0.1
+  - name: TES_AUTHZ_PORT
+    value: {{ $port | quote }}
+  - name: TES_AUTHZ_OPA_PORT
+    value: {{ $opaPort | quote }}
+  - name: SHIM_BASE_URL
+    value: {{ printf "http://127.0.0.1:%d" $port | quote }}
+  {{- with $deploy.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $deploy.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  startupProbe:
+    {{- toYaml (merge (dict "periodSeconds" 2 "failureThreshold" 30) $probe) | nindent 4 }}
+  livenessProbe:
+    {{- toYaml (merge (dict "periodSeconds" 20 "failureThreshold" 3) $probe) | nindent 4 }}
+  volumeMounts:
+  - name: authz-policy
+    mountPath: /etc/tes-authz
+    readOnly: true
+  # Hides the pod's service account token (the taskmaster's, which may
+  # create jobs): tes-authz doesn't use the Kubernetes API
+  - name: authz-no-token
+    mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+    readOnly: true
+{{- end -}}
 {{- end -}}
 
 {{/*
