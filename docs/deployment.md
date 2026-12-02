@@ -1063,7 +1063,7 @@ manage that role yourself, add the rule:
 ```
 
 Without it, the taskmaster logs a warning once (`Can't read the events of
-job ...`), and a task whose pods Kubernetes refuses ends only after
+job '...' (403 Forbidden): ...`), and a task whose pods Kubernetes refuses ends only after
 `tesk.maxQueueSeconds`, without Kubernetes' message (see [Tasks that can't
 be scheduled](#tasks-that-cant-be-scheduled)); without both, it stays
 `RUNNING` forever. Set `tesk.maxQueueSeconds` anyway, for the refusals that
