@@ -37,6 +37,15 @@ rules:
   verbs:
   - get
   - list
+# Taskmasters 0.13.0 and later read the `FailedCreate` events of their
+# jobs, to end a task at once whose pods Kubernetes refuses to create
+# (tesk-core#169); read-only
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - list
 - apiGroups:
   - batch
   resources:
