@@ -48,8 +48,10 @@ The taskmasters use the service account `<prefix>-taskmaster` (e.g.,
 objects](configuration.md#names-of-the-objects)), which the API uses too.
 Its role in the namespace allows creating, reading, changing and deleting
 jobs; creating, reading and deleting PVCs and ConfigMaps; listing and
-patching pods and reading their logs and status. Pods are created by the
-jobs, not directly.
+patching pods and reading their logs and status; and listing events, from
+which the taskmasters learn why Kubernetes refuses to create a job's pods
+(see [Pods that Kubernetes refuses](deployment.md#pods-that-kubernetes-refuses)).
+Pods are created by the jobs, not directly.
 
 ## Storage
 

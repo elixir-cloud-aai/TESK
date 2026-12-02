@@ -158,6 +158,15 @@ TES API. It checks, in this order:
    until the task's jobs have stopped, and `CANCELED` after that; earlier
    versions report `CANCELED` as soon as they have marked the task's
    taskmaster job as cancelled, while its pods may still be stopping.
+6. Only with `REFUSED_RAM_GB` (a whole number of GB): a task that asks
+   for that much memory (`resources.ram_gb`) ends `SYSTEM_ERROR`, with
+   Kubernetes' refusal (`... is forbidden: ...` or `... is invalid: ...`)
+   in its system logs. Set it above what the namespace allows a container,
+   e.g., above the memory maximum of its `LimitRange`, to check that the
+   taskmasters end tasks whose pods Kubernetes refuses (see [Pods that
+   Kubernetes refuses](#pods-that-kubernetes-refuses)). Without a
+   `LimitRange` maximum, Kubernetes creates the pod, which waits for a node
+   that has that much memory, and the check fails after `TASK_TIMEOUT`.
 
 The tasks end in `COMPLETE`, `EXECUTOR_ERROR`, `SYSTEM_ERROR`, `CANCELED`
 or `PREEMPTED`; any of them other than the expected one fails the check at
@@ -196,9 +205,10 @@ tests/smoke/deployment.sh http://localhost:8080/ga4gh/tes/v1
   `tesk.executor.podSecurityContext` sets `runAsNonRoot` but no `runAsUser`,
   which Alpine's root user doesn't pass. It needs `echo`, `cat` and
   `sleep`.
-- The three tasks (named `deployment check: complete`, `deployment check:
-  input` and `deployment check: cancel`) stay in the namespace, as the TES
-  API can't delete tasks:
+- The tasks (named `deployment check: complete`, `deployment check:
+  input`, `deployment check: cancel` and, with `REFUSED_RAM_GB`,
+  `deployment check: refused`) stay in the namespace, as the TES API can't
+  delete tasks:
   see [Deleting finished tasks](#deleting-finished-tasks). If the script
   stops early, it cancels the task that hasn't ended yet (and warns if
   that fails). With a `tesk.taskTtlSeconds` of less than a few minutes,
@@ -207,7 +217,9 @@ tests/smoke/deployment.sh http://localhost:8080/ga4gh/tes/v1
 
 CI runs the script against the chart's default values on a kind cluster,
 and checks that the inputs filer's job completed with the filer's default
-security contexts (see [Continuous
+security contexts; in the namespace with a `LimitRange` maximum of 4Gi
+(see [Restricted namespaces and quotas](#restricted-namespaces-and-quotas)),
+it also runs the refused task, with `REFUSED_RAM_GB=8` (see [Continuous
 integration](development.md#continuous-integration)).
 
 ## Exposing the API
@@ -934,9 +946,11 @@ tesk:
 - **CPU and memory:** the executors of tasks without `resources.cpu_cores`
   get `tesk.executor.defaultCpu` (default: 1 CPU); lower it if the quota is
   small, as each running task takes that much of it. Tasks that ask for
-  more than the quota leaves wait: their pods are never created, and
-  `tesk.maxQueueSeconds` doesn't end them (see [Tasks that can't be
-  scheduled](#tasks-that-cant-be-scheduled)). Memory limits come from the
+  more than the quota leaves wait: their pods are never created; from
+  taskmaster 0.13.0 on, `tesk.maxQueueSeconds` ends them, and tasks whose
+  pods the namespace refuses for good (e.g., above a `LimitRange`'s
+  maximum) end at once (see [Pods that Kubernetes
+  refuses](#pods-that-kubernetes-refuses)). Memory limits come from the
   task's `resources.ram_gb`, or from a `LimitRange`'s default.
 - **Older versions:** tesk-api before 2.1.0 ignores these values (but the
   executors' `runAsUser`, `runAsGroup`, `fsGroup` and `runAsNonRoot`), and
@@ -1003,9 +1017,12 @@ tesk:
   warn about this.
 - The taskmaster checks the pods about once a minute, so a task can end up
   to about a minute later than the max queue time.
-- Not covered: the taskmaster's own pod, and pods that a `ResourceQuota`
-  keeps from being created (they never exist, so they are never
-  unschedulable).
+- Not covered: the taskmaster's own pod. Pods that Kubernetes doesn't
+  create at all (e.g., while a `ResourceQuota` is used up) are covered
+  from taskmaster 0.13.0 on: their jobs end once they have had no pods
+  for that long (see [Pods that Kubernetes
+  refuses](#pods-that-kubernetes-refuses)); earlier taskmasters wait for
+  them forever.
 - Pick a time longer than nodes need to scale up, if the cluster has an
   autoscaler. The value needs taskmaster images newer than v0.10.6; older
   ones ignore it. It applies to tasks created after the API's pod restarted
@@ -1013,6 +1030,44 @@ tesk:
 
 See [What it does](tesk-core/taskmaster.md#what-it-does) in the docs of the
 taskmaster.
+
+## Pods that Kubernetes refuses
+
+Kubernetes may refuse to create the pod of a task's job at all: the pod
+is invalid (e.g., it requests more memory than a `LimitRange`'s default
+limit) or forbidden (e.g., above a `LimitRange`'s maximum, without the
+limits that a `ResourceQuota` requires, or against the namespace's Pod
+Security Standard). The job then has no pods, and only its events
+(`FailedCreate`) tell why. From 0.13.0 on, the taskmaster reads them: if
+Kubernetes refuses the pod for good, the task ends at once as
+`SYSTEM_ERROR`, with Kubernetes' message in its system logs (`GET
+/tasks/{id}?view=FULL`, `logs[].system_logs`). Refusals that can pass
+(e.g., a quota that other tasks use up) keep the task waiting, until
+`tesk.maxQueueSeconds`, if set.
+
+Reading the events needs `list` on `events` in the namespace, which the
+chart's role for the taskmasters (`<prefix>-taskmaster`) grants. It is
+read-only and covers all events of the namespace, of which the taskmasters
+read only those of their own jobs; the executors' pods don't get this
+service account. If you manage that role yourself, add the rule:
+
+```yaml
+- apiGroups:
+    - ""
+  resources:
+    - events
+  verbs:
+    - list
+```
+
+Without it, the taskmaster logs a warning once (`Can't read the events of
+job ...`), and a task whose pods Kubernetes refuses ends only after
+`tesk.maxQueueSeconds`, without Kubernetes' message (see [Tasks that can't
+be scheduled](#tasks-that-cant-be-scheduled)); without both, it stays
+`RUNNING` forever. Set `tesk.maxQueueSeconds` anyway, for the refusals that
+can pass. To check it on a deployment, run the [deployment
+checks](#checking-a-deployment) with `REFUSED_RAM_GB`. See [What it
+does](tesk-core/taskmaster.md#what-it-does) in the docs of the taskmaster.
 
 ## Executors as non-root users
 
