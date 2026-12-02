@@ -35,8 +35,10 @@ tesk:
   # Image of the API (tesk-api)
   image:
     repository: docker.io/elixircloud/tesk-api
-    # Defaults to the chart's `appVersion`
-    tag: ""
+    # The chart's `appVersion` (2.1.0), pinned by the digest of its image;
+    # empty uses `appVersion` without a digest. Also with a digest
+    # (`<tag>@sha256:<digest>`)
+    tag: 2.1.0@sha256:692f1941083121573c182ad9b2fa6faadf141a6ec5b3b8e0e1c406e39629d5f7
     # `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default
     pullPolicy: ""
   # Port of the API's container and Service

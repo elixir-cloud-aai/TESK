@@ -274,8 +274,10 @@ To release version X.Y.Z:
    `python scripts/release_notes.py check docs/releases/X.Y.Z.md`. Merge
    the pull request once CI passed.
    (`appVersion` in `Chart.yaml` is not the release version: it is the
-   version of tesk-api that the chart deploys, the default tag of its
-   image.)
+   version of tesk-api that the chart deploys. If it changes, set
+   `tesk.image.tag` in `values.yaml` to the new version with the digest
+   of its image, `<version>@sha256:<digest>`, verified as in tesk-api's
+   docs; a chart test checks that both name the same version.)
 2. Once `CI` passed for the push of that commit (`<sha>`) to `dev` (the
    check needs a commit that was pushed to `dev`, not one only tested in a
    pull request), move `main` forward to it (`main` only ever moves forward

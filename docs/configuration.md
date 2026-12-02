@@ -40,7 +40,7 @@ the resources, `ingress.annotations`) take any keys.
 | Value | Default | Description |
 | --- | --- | --- |
 | `tesk.image.repository` | `docker.io/elixircloud/tesk-api` | Image of the API (tesk-api), without its tag. |
-| `tesk.image.tag` | `""` | Tag of the API's image; empty uses the chart's `appVersion` (`2.0.0`). |
+| `tesk.image.tag` | `2.1.0@sha256:692f1941083121573c182ad9b2fa6faadf141a6ec5b3b8e0e1c406e39629d5f7` | Tag of the API's image, also with a digest (`<tag>@sha256:<digest>`): by default the chart's `appVersion` (`2.1.0`), pinned by digest; empty uses `appVersion` without a digest. |
 | `tesk.image.pullPolicy` | `""` | Pull policy of the API's image: `Always`, `IfNotPresent` or `Never` (anything else fails the installation); empty leaves Kubernetes' default. |
 | `tesk.port` | `8080` | Port of the API's container and Service. |
 | `tesk.tesApiBasePath` | `/ga4gh/tes/v1` | Base path of the TES API; empty uses tesk-api's default. |
