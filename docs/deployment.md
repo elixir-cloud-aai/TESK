@@ -1050,7 +1050,8 @@ Reading the events needs `list` on `events` in the namespace, which the
 chart's role for the taskmasters (`<prefix>-taskmaster`) grants. It is
 read-only and covers all events of the namespace, of which the taskmasters
 read only those of their own jobs. The API's pod uses the same service
-account (and so may list events too); the executors' pods don't. If you manage that role yourself, add the rule:
+account (and so may list events too); the executors' pods don't. If you
+manage that role yourself, add the rule:
 
 ```yaml
 - apiGroups:

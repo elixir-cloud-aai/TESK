@@ -17,8 +17,8 @@
 # `auth: true` (which needs `restricted: true`), the chart gets
 # `auth.mode: auth` with the tes-authz sidecar on top
 # (`tests/smoke/auth/values.yaml`); a container with a mock issuer joins
-# the API's pod (`tests/smoke/auth/mock-idp.sh`),
-# whose tokens (`tests/smoke/auth/idp.py`) the deployment check uses, and
+# the API's pod (`tests/smoke/auth/mock-idp.sh`), whose tokens
+# (`tests/smoke/auth/idp.py`) the deployment check uses, and
 # the access control is checked by the rows of `tests/smoke/auth/matrix.sh`,
 # with the sidecar and then with a decision service that doesn't answer.
 # Used by the `chart-install` job of `ci.yml` (all cases) and by
