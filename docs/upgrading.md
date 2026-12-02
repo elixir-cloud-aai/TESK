@@ -38,8 +38,9 @@ until `tesk.maxQueueSeconds`, if set (see [Pods that Kubernetes
 refuses](deployment.md#pods-that-kubernetes-refuses)). Nothing to change
 in your values. Kubernetes lets you grant only what you may do yourself,
 so the account that runs `helm upgrade` needs `list` on `events` in the
-namespace (namespace admins have it). It applies to the taskmasters of
-tasks created after the upgrade.
+namespace (namespace admins have it). The right applies at once, also to
+running taskmasters, except those that already logged `Can't read the
+events of job ...`: they don't read events again until their task ends.
 
 ## 0.5.0
 

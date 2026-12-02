@@ -5865,6 +5865,7 @@ def test_new_taskmaster_old_api(args: tuple[str, ...], fails: bool) -> None:
     [
         ("batch", "jobs", {"create", "delete", "get", "list", "patch"}),
         ("", "configmaps", {"create", "delete", "get"}),
+        ("", "events", {"list"}),
     ],
 )
 def test_role_rights(group: str, resource: str, verbs: set[str]) -> None:

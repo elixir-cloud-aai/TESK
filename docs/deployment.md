@@ -164,9 +164,10 @@ TES API. It checks, in this order:
    in its system logs. Set it above what the namespace allows a container,
    e.g., above the memory maximum of its `LimitRange`, to check that the
    taskmasters end tasks whose pods Kubernetes refuses (see [Pods that
-   Kubernetes refuses](#pods-that-kubernetes-refuses)). Without a
-   `LimitRange` maximum, Kubernetes creates the pod, which waits for a node
-   that has that much memory, and the check fails after `TASK_TIMEOUT`.
+   Kubernetes refuses](#pods-that-kubernetes-refuses)). If the namespace
+   doesn't refuse such a pod, the check fails: the task completes, waits
+   until `TASK_TIMEOUT`, or ends `SYSTEM_ERROR` without Kubernetes'
+   message (e.g., after `tesk.maxQueueSeconds`).
 
 The tasks end in `COMPLETE`, `EXECUTOR_ERROR`, `SYSTEM_ERROR`, `CANCELED`
 or `PREEMPTED`; any of them other than the expected one fails the check at
@@ -1048,8 +1049,8 @@ Kubernetes refuses the pod for good, the task ends at once as
 Reading the events needs `list` on `events` in the namespace, which the
 chart's role for the taskmasters (`<prefix>-taskmaster`) grants. It is
 read-only and covers all events of the namespace, of which the taskmasters
-read only those of their own jobs; the executors' pods don't get this
-service account. If you manage that role yourself, add the rule:
+read only those of their own jobs. The API's pod uses the same service
+account (and so may list events too); the executors' pods don't. If you manage that role yourself, add the rule:
 
 ```yaml
 - apiGroups:

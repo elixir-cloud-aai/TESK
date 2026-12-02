@@ -168,8 +168,8 @@ create_task() {
 # status of a task's jobs (e.g., right after the task was created, or when
 # its taskmaster ends), so SYSTEM_ERROR only counts as an end once it has
 # lasted `system_error_grace` seconds, also when it is the state waited
-# for. Clears `running` once the task has
-# ended in another state than SYSTEM_ERROR. `SECONDS` counts whole seconds
+# for. Clears `running` once the task has ended in another state than
+# SYSTEM_ERROR. `SECONDS` counts whole seconds
 # of the clock, so the deadline may come up to a second early; the state is
 # therefore checked once more after the last wait, even if that wait ends
 # after the deadline, so that a task that got there in time isn't reported
@@ -304,7 +304,9 @@ if [[ -n "${refused_ram_gb}" ]]; then
   check "task ${id} has Kubernetes' refusal in its system logs" \
     "${token}" GET "/tasks/${id}?view=FULL" 200 \
     '[.logs[]?.system_logs[]?] | any(test(" is (invalid|forbidden): "))'
-  # It has ended, and its executor's job is gone
+  # Unlike other tasks in SYSTEM_ERROR, it has no pods to stop: Kubernetes
+  # never created its executor's pod, and the taskmaster deleted the
+  # executor's job and stopped, so cleanup doesn't cancel it
   running=""
 else
   echo "skip: task that Kubernetes refuses (REFUSED_RAM_GB isn't set)"
