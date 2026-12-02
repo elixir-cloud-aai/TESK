@@ -4533,8 +4533,10 @@ def test_oauth_client_checksum() -> None:
     unset = checksum(*AUTH)
     first = checksum(*AUTH, "--set", "auth.clientId=first")
     second = checksum(*AUTH, "--set", "auth.clientId=second")
-    assert None not in (unset, first, second)
-    assert len({unset, first, second}) == 3
+    secret = checksum(
+        *AUTH, "--set", "auth.clientId=first", "--set", "auth.clientSecret=s"
+    )
+    assert len({unset, first, second, secret}) == 4
     # Of the Secret's data only
     data = 'id: "first"\nsecret: ""'
     assert first == hashlib.sha256(data.encode()).hexdigest()
