@@ -3624,6 +3624,38 @@ def test_service_info_version_from_api(tag: str) -> None:
     assert info["type"]["version"] == "1.1.0"
 
 
+@pytest.mark.parametrize(
+    ("tag", "version"),
+    [
+        ("2.1.1", "2.1.1"),
+        ("2.1.1@sha256:" + "d" * 64, "2.1.1"),
+        ("2.1", "2.1"),
+        ("2.1.2rc1", "2.1.2rc1"),
+        ("sha-156724f", "sha-156724f"),
+    ],
+)
+def test_service_info_version_before_api(tag: str, version: str) -> None:
+    """Before tesk-api 2.1.2, and for tags that aren't versions, the chart sets the tag.
+
+    tesk-api 2.1.1 and earlier report only the version of the file; tags
+    that aren't SemVer versions (e.g., tesk-api's pre-releases `X.Y.ZrcN`
+    and dev builds) say more than the version of their build.
+
+    Args:
+        tag: `tesk.image.tag`.
+        version: The version of the service info.
+    """
+    info, _ = _service_info("--set-string", f"tesk.image.tag={tag}")
+    assert info["version"] == version
+
+
+def test_service_info_version_value_text() -> None:
+    """`serviceInfo.version` stays text as written, also if it looks like a number."""
+    info, text = _service_info("--set-string", "serviceInfo.version=1.10")
+    assert info["version"] == "1.10"
+    assert '\nversion: "1.10"' in text
+
+
 @pytest.mark.parametrize("tag", [API_TAG, "2.2.0", "dev"])
 def test_service_info_version_value(tag: str) -> None:
     """`serviceInfo.version` overrides the version, for every tesk-api.
