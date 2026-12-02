@@ -17,8 +17,10 @@ chart of the [release](deployment.md#from-a-release)). The upgrade brings
 tesk-api 2.1.0 and the taskmaster and filer of tesk-core 0.13.0: read
 [tesk-api 2.1.0, taskmaster and filer
 0.13.0](#tesk-api-210-taskmaster-and-filer-0130) before you upgrade,
-especially with `auth.mode: auth`, whose users now see only their own
-tasks, and in namespaces with a `LimitRange` or a quota. Move `fsGroup`
+and in namespaces with a `LimitRange` or a quota. With `auth.mode: auth`,
+the access control is new (an issuer list and a decision service, by
+default the tes-authz sidecar): convert your values first (see [Access
+control of tesk-api 2.1.0](#access-control-of-tesk-api-210)). Move `fsGroup`
 from `tesk.executor.securityContext` to `tesk.executor.podSecurityContext`
 first (see [Security contexts and resources of task
 pods](#security-contexts-and-resources-of-task-pods)): the installation
@@ -37,12 +39,9 @@ deployment of the chart:
 
 - **Tasks visible to their owner only (with `auth.mode: auth`).** Users
   get, list and cancel only their own tasks, super admins and team admins
-  included; requests for other users' tasks give `403 Forbidden`. tesk-api
-  keeps the rules of 2.0.0 with `TESK_API_AUTHORISATION_TASK_VISIBILITY:
-  group`, which the chart can't set yet
-  ([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)): if admins
-  must see other users' tasks, stay on chart 0.4.0 until a release of the
-  chart can set it.
+  included; requests for other users' tasks give `403 Forbidden`. To keep
+  the rules of 2.0.0, set `auth.taskVisibility: group`
+  ([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)).
 - **`ram_gb` is a hard memory limit.** Executors of tasks that set
   `resources.ram_gb` get it as their memory limit also when they set
   `resources.cpu_cores`, so executors that use more memory end with
@@ -52,9 +51,12 @@ deployment of the chart:
   before); `tesk.filer.resources` replaces them (`{}` for none). In
   namespaces with a `LimitRange` whose limits are below these, set it to
   fit (see [Resources](deployment.md#resources)).
-- **Pinned tags.** Values that pin `tesk.image.tag`,
+- **Pinned tags.** The chart pins tesk-api by digest now: `tesk.image.tag`
+  defaults to `2.1.0@sha256:<digest>` (empty deploys `appVersion` without
+  a digest). Values that pin `tesk.image.tag`,
   `tesk.taskmaster.image.tag` or `tesk.filer.image.tag` keep theirs; the
-  taskmaster's and the filer's tags must stay the same release.
+  taskmaster's and the filer's tags must stay the same release. A digest
+  in `tesk.image.tag` is left out of the service info's `version`.
 
 ### Access control of tesk-api 2.1.0
 
