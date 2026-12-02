@@ -139,6 +139,26 @@ text */ -}}
 {{- include "tesk.tagBefore" (dict "tag" (include "tesk.taskmasterImageTag" .root) "version" .version) -}}
 {{- end -}}
 
+{{- /* "true" if the tag of tesk-api's image is a release that reports the
+version of its build in the service info when the file sets none
+(elixir-cloud-aai/tesk-api#246, TESK#354): a SemVer version of
+`tesk.apiReportsVersionFrom` or later, also a pre-release of it; else
+empty. Tags that aren't versions (e.g., dev, sha-156724f) say more than
+the version of their build, so the chart keeps writing them. Takes the
+chart's context */ -}}
+{{- define "tesk.apiReportsVersion" -}}
+{{- $tag := include "tesk.tagVersion" (include "tesk.apiImageTag" .) -}}
+{{- if and (regexMatch (include "tesk.semver" .) $tag) (not (include "tesk.apiBefore" (dict "root" . "version" (include "tesk.apiReportsVersionFrom" .)))) -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{- /* The first tesk-api release that reports its own version
+(`tesk.apiReportsVersion`) */ -}}
+{{- define "tesk.apiReportsVersionFrom" -}}
+2.1.2
+{{- end -}}
+
 {{- /* "true" if the image tags are tesk-api 2.0.0 or later and a taskmaster
 of 0.12.0 or later, which TES 1.1 needs (tags that aren't versions count as
 newer); else empty. tesk-api 2.0.0 accepts TES 1.1 tasks also with older
@@ -810,8 +830,15 @@ organization:
 {{- if include "tesk.isSet" $info.environment }}
 environment: {{ include "tesk.yamlText" (dict "value" $info.environment "key" "serviceInfo.environment") }}
 {{- end }}
-{{- /* The tag of the API's image, without a digest (`<tag>@sha256:...`) */}}
+{{- /* `serviceInfo.version` if set; else nothing for tesk-api releases that
+report their own version (`tesk.apiReportsVersion`), which stays right
+after an image-only upgrade; else the tag of the API's image, without a
+digest (`<tag>@sha256:...`) */}}
+{{- if include "tesk.isSet" $info.version }}
+version: {{ include "tesk.yamlText" (dict "value" $info.version "key" "serviceInfo.version") }}
+{{- else if not (include "tesk.apiReportsVersion" .) }}
 version: {{ regexReplaceAll "@.*$" (include "tesk.apiImageTag" .) "" | toJson }}
+{{- end }}
 {{- with $info.storage }}
 storage:
 {{- range . }}

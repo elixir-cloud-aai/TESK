@@ -3571,7 +3571,7 @@ def test_service_info_version(tag: str) -> None:
     ("tag", "version"),
     [
         (API_TAG, "2.1.0"),
-        ("2.2.0@sha256:" + "a" * 64, "2.2.0"),
+        ("2.0.0@sha256:" + "a" * 64, "2.0.0"),
         ("sha-156724f@sha256:" + "b" * 64, "sha-156724f"),
     ],
 )
@@ -3601,6 +3601,51 @@ def test_service_info_version_number(tmp_path: Path) -> None:
     config = get(manifests, "ConfigMap", "tesk-service-info")
     info = yaml.safe_load(config["data"]["service-info.yaml"])
     assert info["version"] == "20261110"
+
+
+@pytest.mark.parametrize(
+    "tag",
+    ["2.1.2", "2.1.2-rc.1", "v2.2.0", "3.0.0@sha256:" + "c" * 64],
+)
+def test_service_info_version_from_api(tag: str) -> None:
+    """From tesk-api 2.1.2 on, the service info leaves `version` out.
+
+    tesk-api then reports the version of its build, which stays right
+    when only the image changes, e.g., after an automatic patch upgrade
+    (elixir-cloud-aai/TESK#354, elixir-cloud-aai/tesk-api#246).
+
+    Args:
+        tag: `tesk.image.tag`.
+    """
+    info, text = _service_info("--set-string", f"tesk.image.tag={tag}")
+    assert "version" not in info
+    assert "\nversion:" not in f"\n{text}"
+    # The TES version is still set
+    assert info["type"]["version"] == "1.1.0"
+
+
+@pytest.mark.parametrize("tag", [API_TAG, "2.2.0", "dev"])
+def test_service_info_version_value(tag: str) -> None:
+    """`serviceInfo.version` overrides the version, for every tesk-api.
+
+    Args:
+        tag: `tesk.image.tag`.
+    """
+    info, _ = _service_info(
+        "--set-string",
+        f"tesk.image.tag={tag}",
+        "--set-string",
+        "serviceInfo.version=1.0.0-site",
+    )
+    assert info["version"] == "1.0.0-site"
+
+
+def test_service_info_version_value_empty() -> None:
+    """An empty `serviceInfo.version` (the default) leaves the version to the chart."""
+    info, _ = _service_info(
+        "--set-string", "tesk.image.tag=2.1.1", "--set-string", "serviceInfo.version="
+    )
+    assert info["version"] == "2.1.1"
 
 
 def test_image_tag_number_too_large(tmp_path: Path) -> None:
@@ -3792,14 +3837,14 @@ def test_service_info_required(field: str) -> None:
         ("--set-json", "serviceInfo.storage={}"),
         ("--set", "serviceInfo.organization.email=a@example.org"),
         ("--set", "serviceInfo.type.group=org.example"),
-        ("--set", "serviceInfo.version=2"),
+        ("--set-json", "serviceInfo.version={}"),
     ],
 )
 def test_service_info_invalid(args: tuple[str, ...]) -> None:
     """The schema rejects dates that aren't YAML timestamps, and unknown keys.
 
     tesk-api can't read the file otherwise, and answers without service
-    info; `type` and `version` are set by the chart.
+    info; `type` is set by the chart.
 
     Args:
         args: More `helm template` arguments.

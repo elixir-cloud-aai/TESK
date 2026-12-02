@@ -1043,7 +1043,7 @@
         "object",
         "null"
       ],
-      "description": "Service info, the answer of GET /service-info (GA4GH service-info specification); type and version are set by the chart",
+      "description": "Service info, the answer of GET /service-info (GA4GH service-info specification); type is set by the chart, and version unless set",
       "additionalProperties": false,
       "properties": {
         "existingConfigMap": {
@@ -1102,6 +1102,10 @@
         "environment": {
           "$ref": "#/$defs/scalar",
           "description": "Environment of the service, e.g., test or prod"
+        },
+        "version": {
+          "$ref": "#/$defs/scalar",
+          "description": "Version of the service: empty leaves it to tesk-api from 2.1.2 on (the version of the running image) and sets the tag of tesk-api's image before; set it only to override"
         },
         "storage": {
           "type": [
