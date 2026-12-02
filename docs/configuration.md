@@ -209,6 +209,7 @@ API. The defaults describe no particular deployment, so set at least `id`,
 | `serviceInfo.createdAt` | `"2021-04-06"` | When the service was created: a date (`2026-11-10`, with two-digit month and day) or a date and time (`2026-11-10T12:00:00Z`), as YAML timestamps; other text fails the installation, as tesk-api couldn't read it. |
 | `serviceInfo.updatedAt` | `""` | When the service was last updated, in the same form. |
 | `serviceInfo.environment` | `dev` | Environment of the service, e.g., `test`, `staging` or `prod`. |
+| `serviceInfo.version` | `""` | Version of the service. Leave it empty: tesk-api 2.1.2 and later report the version of the running image themselves, and the chart sets the tag of tesk-api's image for earlier releases and tags that aren't versions (see below). Set it only to override both. |
 | `serviceInfo.storage` | `[ftp://ftp-private.ebi.ac.uk]` | Storage locations that tasks can use, e.g., `[s3://bucket]`. |
 | `serviceInfo.existingConfigMap` | `""` | Name of a ConfigMap of your own, in the release's namespace, with the key `service-info.yaml`, instead of the chart's; the fields above are then not used, but still checked against the schema, except `serviceInfo.id` with the [tes-authz sidecar](deployment.md#the-tes-authz-sidecar), whose policy data take it: set it to the ID in your ConfigMap (the notes warn while it is the chart's default). |
 
@@ -216,7 +217,7 @@ Empty optional fields are left out of the service info; the required ones
 fail the installation if they are empty. The chart passes text on as text,
 but YAML reads unquoted numbers in values files as numbers first: quote
 text that looks like a number (e.g., `id: "1.10"`, which would otherwise
-become `1.1`). The chart sets two fields itself:
+become `1.1`). The chart sets two fields itself, the second unless you set it:
 `type` (group `org.ga4gh`, artifact `tes`, and the TES version that
 TESK runs: `1.1.0` from tesk-api 2.0.0 and taskmaster 0.12.0 on, also for
 tags that aren't versions, e.g., `dev`, and `1.0.0` before, also for
@@ -225,8 +226,16 @@ asked; tags pinned by digest, e.g., `2.0.0@sha256:…`, count by their
 version; the ConfigMap holds the
 artifact as `TES`, the form that tesk-api reads, and tesk-api serves it as
 `tes`) and
-`version` (the tag of tesk-api's image, `tesk.image.tag`, without a
-digest (`<tag>@sha256:…`), by default the chart's `appVersion`). From tesk-api 2.0.0 on, it also sets
+`version`, unless `serviceInfo.version` is set: from tesk-api 2.1.2 on
+(also pre-releases of it and tags pinned by digest), the chart leaves it
+out, and tesk-api reports the version of its running image, which stays
+right when only the image changes (e.g., after an automatic patch upgrade
+by a [Pubgrade](https://github.com/elixir-cloud-aai/Pubgrade) sidecar, or
+`kubectl set image`); for earlier releases and tags that aren't SemVer
+versions (e.g., `dev`, `sha-156724f`, or tesk-api's pre-releases such as
+`2.1.2rc1`), it sets the tag of tesk-api's image, `tesk.image.tag`,
+without a digest (`<tag>@sha256:…`), by default the chart's `appVersion`,
+which stays at that tag until the next `helm upgrade`. From tesk-api 2.0.0 on, it also sets
 `tesResources_backend_parameters: []` (TES 1.1): TESK supports no backend
 parameters, and tesk-api serves `[]` whatever the file lists; earlier
 tesk-api releases can't read the service info with this field, so it is

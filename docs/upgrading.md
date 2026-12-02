@@ -10,6 +10,21 @@ again):
 helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 ```
 
+## Unreleased
+
+### Service info: the version of the running tesk-api
+
+From tesk-api 2.1.2 on, the chart leaves `version` out of the service
+info, and tesk-api reports the version of its running image
+([#354](https://github.com/elixir-cloud-aai/TESK/issues/354)). Before, the
+service info kept the tag that Helm deployed when only the image changed
+(e.g., an automatic patch upgrade by a Pubgrade sidecar). Nothing to
+change in your values. With an earlier tesk-api, or a tag that isn't a
+SemVer version (e.g., `dev`, or a pre-release such as `2.1.2rc1`), the
+chart still sets the tag, until a `helm upgrade` to tesk-api
+2.1.2 or later. The new value `serviceInfo.version` overrides the version
+(empty by default; set it only if you must report another one).
+
 ## 0.5.0
 
 Releases of chart 0.4.0 are upgraded in place (`helm upgrade` with the

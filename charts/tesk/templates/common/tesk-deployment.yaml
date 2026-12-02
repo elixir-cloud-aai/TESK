@@ -8,7 +8,8 @@ whole chart */ -}}
 {{- include "tesk.checkApiTaskmaster" . -}}
 {{- $tesk := .Values.tesk -}}
 {{- $repository := dig "image" "repository" "" $tesk | default "docker.io/elixircloud/tesk-api" -}}
-{{- /* Also the version of the service info */ -}}
+{{- /* Also the version of the service info, for tesk-api before 2.1.2 and
+tags that aren't versions (`tesk.apiReportsVersion`) */ -}}
 {{- $tag := include "tesk.apiImageTag" . -}}
 {{- $ftpSecretName := include "tesk.ftpSecretName" . -}}
 {{- $executorSecurityContext := include "tesk.executorSecurityContext" . -}}
