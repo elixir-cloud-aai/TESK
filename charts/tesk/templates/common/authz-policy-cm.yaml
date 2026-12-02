@@ -1,0 +1,14 @@
+{{- /* The policy data of the tes-authz sidecar (authz.deploy), which it
+reads at startup from /etc/tes-authz/data.json; the Deployment's checksum
+restarts the pod when it changes */ -}}
+{{- if include "tesk.authzDeploy" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tesk.authzPolicyName" . }}
+  labels:
+    {{- include "tesk.labels" . | nindent 4 }}
+data:
+  data.json: |
+    {{- include "tesk.authzPolicyData" . | nindent 4 }}
+{{- end }}

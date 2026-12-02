@@ -17,6 +17,12 @@ The documentation is on [Read the Docs](https://tesk.readthedocs.io/):
   is killed; the API's Deployment uses the update strategy `Recreate`, so
   the API is down briefly on every rollout).
 
+With `auth.mode: auth`, `auth.taskVisibility` sets whose tasks a caller
+sees: empty by default, which keeps tesk-api's default, `owner` (only the
+tasks it created); `group` also shows team admins the tasks of their teams
+and super admins all tasks, as before tesk-api 2.1.0 (see
+[Configuration](https://tesk.readthedocs.io/en/latest/configuration/)).
+
 The default values are in [`values.yaml`](values.yaml). In short, from a
 checkout of the repository:
 

@@ -122,7 +122,7 @@ requests to a pod that isn't ready.
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `auth.mode` | `noauth` | `auth` requires OIDC access tokens (see [Authentication and authorisation](deployment.md#authentication-and-authorisation)); `noauth` leaves all endpoints open: use it only on local or trusted networks, as anyone who reaches the API can run tasks in the cluster (the notes warn if the API is exposed outside the cluster with it). `auth` needs tesk-api 2.1.0 or later (`tesk.image.tag`), at least one issuer and `authz.decisionService.url`; the chart fails without them. |
+| `auth.mode` | `noauth` | `auth` requires OIDC access tokens (see [Authentication and authorisation](deployment.md#authentication-and-authorisation)); `noauth` leaves all endpoints open: use it only on local or trusted networks, as anyone who reaches the API can run tasks in the cluster (the notes warn if the API is exposed outside the cluster with it). `auth` needs tesk-api 2.1.0 or later (`tesk.image.tag`), at least one issuer and a decision service (the tes-authz sidecar by default, `authz.deploy`, else `authz.decisionService.url`); the chart fails without them. |
 | `auth.issuers` | `[]` | The issuers (OIDC providers) whose JWT access tokens tesk-api accepts, each with the fields below; at least one with `auth.mode: auth`, none with `noauth` (the chart fails otherwise). See [LS Login and other providers](deployment.md#ls-login-and-other-providers). |
 | `auth.issuers[].url` | none | The issuer, exactly as in the tokens' `iss` (also a trailing `/`), e.g., `https://login.aai.lifescience-ri.eu/oidc/`; `https://` (plain `http://` only to `localhost`, `127.0.0.1` or `[::1]`), without query or fragment. Required; each issuer once. |
 | `auth.issuers[].audiences` | none | Audiences of users' tokens: the client IDs of the front ends through which users get tokens for TESK (e.g., a portal, the Swagger UI). A user's token needs one of them in its `aud`. Required unless the issuer has `serviceClients` (then its users' tokens are all refused); non-blank. |
@@ -137,6 +137,7 @@ requests to a pod that isn't ready.
 | `auth.maxTokenAgeSeconds` | `null` | Maximum age of a token since its `iat`, in seconds (1 or more); null uses tesk-api's default, 86400 (a day). |
 | `auth.timeoutSeconds` | `null` | Timeouts of the requests to the issuers (discovery, keys, user info), 1 to 60 seconds; null uses tesk-api's default, 10. |
 | `auth.tokenValidator` | `""` | How tesk-api checks tokens: `jwt`, the only one; empty uses tesk-api's default, `jwt`. |
+| `auth.taskVisibility` | `""` | With `auth.mode: auth`: whose tasks a caller sees. `owner` only those that it created (also super admins and team admins); `group` also those of its teams (team admins) or all tasks (super admins), as before tesk-api 2.1.0. Empty uses tesk-api's default, `owner`. Fails with `noauth`. |
 | `auth.serviceInfoPublic` | `true` | With `auth.mode: auth`: `true` lets `GET /service-info` answer without a token, `false` requires a valid token for it. No effect with `noauth`. |
 | `auth.clientId` | none | ID of the OIDC client of the Swagger UI (with `auth.mode: auth`; put it into `secrets.yaml`, and list it in the `audiences` of its issuer). |
 | `auth.clientSecret` | none | Deprecated: the Swagger UI is a public client, which needs no secret, and tesk-api 1.2.0 and later ignore it; register its client as a public client and leave this unset (see [Upgrading](upgrading.md#swagger-ui-client-secret-deprecated)). |
@@ -160,14 +161,26 @@ earlier charts (`auth.userInfoUri`, `auth.groups`, `auth.envBaseGroup`,
 
 Only with `auth.mode: auth` (see [Decision
 service](deployment.md#decision-service)). With `noauth`, the chart fails
-if `authz.decisionService.url` is set and ignores the other values.
+if `authz.decisionService.url` is set and ignores the other values (it
+runs no sidecar).
 
 | Value | Default | Description |
 | --- | --- | --- |
-| `authz.decisionService.url` | `""` | The decision service's OpenID AuthZEN Access Evaluation endpoint, e.g., `https://tes-authz.example.org/access/v1/evaluation`; `https://` (plain `http://` only to `localhost`, `127.0.0.1` or `[::1]`, e.g., a sidecar). Required with `auth.mode: auth`. |
+| `authz.deploy.enabled` | `true` | Runs [tes-authz](https://github.com/elixir-cloud-aai/tes-authz) as a sidecar of the API, on the pod's loopback, with the policy data of `authz.policy` (see [The tes-authz sidecar](deployment.md#the-tes-authz-sidecar)); `false` for an external decision service (`authz.decisionService.url`). |
+| `authz.deploy.image.repository` | `docker.io/elixircloud/tes-authz` | Image repository of tes-authz. |
+| `authz.deploy.image.tag` | `0.1.0@sha256:ca01827d9861c9025d381cebc71fdcb105ee876502b1e1a4aaceb365e148fef0` | Release of tes-authz, also with a digest (e.g., `0.1.0@sha256:<digest>`); its policy is that of the release. The default is 0.1.0, pinned by its digest. |
+| `authz.deploy.image.pullPolicy` | `""` | `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default. |
+| `authz.deploy.port` | `8090` | Port of the sidecar's AuthZEN front on the pod's loopback, which tesk-api calls; not `tesk.port` or `authz.deploy.opaPort`. |
+| `authz.deploy.opaPort` | `8181` | Port of the sidecar's OPA on the pod's loopback; not `tesk.port` or `authz.deploy.port`. |
+| `authz.deploy.resources` | requests 100m CPU, 128Mi memory; limits 500m CPU, 384Mi memory | Resources of the sidecar's container; the limits stay within a limit-to-request ratio of 5, which LimitRanges of OpenShift clusters often enforce. |
+| `authz.deploy.securityContext` | no privilege escalation, no capabilities, read-only root file system | Security context of the sidecar's container, merged with the defaults (null removes a field or the whole context); the pod's context (`tesk.podSecurityContext`) applies too. |
+| `authz.policy.entitlementClaim` | `eduperson_entitlement` | The claim with the caller's entitlements; with `createEntitlements`, one of `authz.decisionService.claims`. |
+| `authz.policy.createEntitlements` | `[]` | Entitlements that let a caller create tasks with the sidecar, compared exactly; empty: no user may (only the service clients of `auth.issuers`). Not allowed with `authz.deploy.enabled: false`. |
+| `authz.policy.imagePrefixes` | `[]` | Prefixes of the executor images that tasks may use with the sidecar; empty allows any image. Not allowed with `authz.deploy.enabled: false`. |
+| `authz.decisionService.url` | `""` | The OpenID AuthZEN Access Evaluation endpoint of an external decision service, e.g., `https://tes-authz.example.org/access/v1/evaluation`; `https://` (plain `http://` only to `localhost`, `127.0.0.1` or `[::1]`). Required with `authz.deploy.enabled: false`; empty with the sidecar, whose URL the chart sets. |
 | `authz.decisionService.timeoutSeconds` | `null` | Time that a decision may take, 1 to 60 seconds; without one in time, creating a task gives `503`. Null uses tesk-api's default, 2. |
 | `authz.decisionService.claims` | `[eduperson_entitlement]` | Claims of the caller that the decision service gets, from the token or else from the issuer's user info endpoint (on create only); non-blank. Empty sends none. |
-| `authz.decisionService.credentialSecret.name` | `""` | Secret in the release's namespace (not created by the chart) with a bearer credential for the decision service, mounted into the API's container; empty: no credential. |
+| `authz.decisionService.credentialSecret.name` | `""` | Secret in the release's namespace (not created by the chart) with a bearer credential for an external decision service, mounted into the API's container; empty: no credential. Not allowed with the sidecar, which takes none. |
 | `authz.decisionService.credentialSecret.key` | `credential` | Key of the credential in that Secret: one line of printable ASCII without spaces. |
 | `authz.operations` | `[]` | Operations that the decision service decides: `create` and any of `get`, `list`, `cancel` (see [Further operations](deployment.md#further-operations)); must include `create`. Empty uses tesk-api's default, `create` only. |
 | `authz.failure` | `{}` | What a failed decision does, per operation (`create`, `get`, `list`, `cancel`): `closed` (`503`, the default) or `open` (the owner rule; not for `create`). |
@@ -197,7 +210,7 @@ API. The defaults describe no particular deployment, so set at least `id`,
 | `serviceInfo.updatedAt` | `""` | When the service was last updated, in the same form. |
 | `serviceInfo.environment` | `dev` | Environment of the service, e.g., `test`, `staging` or `prod`. |
 | `serviceInfo.storage` | `[ftp://ftp-private.ebi.ac.uk]` | Storage locations that tasks can use, e.g., `[s3://bucket]`. |
-| `serviceInfo.existingConfigMap` | `""` | Name of a ConfigMap of your own, in the release's namespace, with the key `service-info.yaml`, instead of the chart's; the fields above are then not used, but still checked against the schema. |
+| `serviceInfo.existingConfigMap` | `""` | Name of a ConfigMap of your own, in the release's namespace, with the key `service-info.yaml`, instead of the chart's; the fields above are then not used, but still checked against the schema, except `serviceInfo.id` with the [tes-authz sidecar](deployment.md#the-tes-authz-sidecar), whose policy data take it: set it to the ID in your ConfigMap (the notes warn while it is the chart's default). |
 
 Empty optional fields are left out of the service info; the required ones
 fail the installation if they are empty. The chart passes text on as text,
@@ -301,6 +314,7 @@ and a `nameOverride` with capital letters, fail the installation unless
 | ServiceAccount, Role and RoleBinding of the API and the taskmasters | `<prefix>-taskmaster` | `tesk-taskmaster` | `prod-tesk-taskmaster` |
 | ConfigMap with the service info (none with `serviceInfo.existingConfigMap`) | `<prefix>-service-info` | `tesk-service-info` | `prod-tesk-service-info` |
 | ConfigMap with the executors' pod security context (`runAsUser`, `runAsGroup`, `fsGroup` and `runAsNonRoot` of `tesk.executor.podSecurityContext` and `tesk.executor.securityContext`) | `<prefix>-executor` | `tesk-executor` | `prod-tesk-executor` |
+| ConfigMap with the policy data of the tes-authz sidecar (`auth.mode: auth` with `authz.deploy.enabled`) | `<prefix>-authz-policy` | `tesk-authz-policy` | `prod-tesk-authz-policy` |
 | Secret with the OIDC client (`auth.mode: auth`) | `<prefix>-oauth-client` | `tesk-oauth-client` | `prod-tesk-oauth-client` |
 | Secret with the FTP credentials (`ftp.username`, `ftp.password`) | `ftp.classicFtpSecret`, or `<prefix>-ftp` if it is null (none if it is empty or `false`) | `tesk-ftp` | `prod-tesk-ftp` |
 | Ingress, or OpenShift Route | `<prefix>` | `tesk` | `prod-tesk` |

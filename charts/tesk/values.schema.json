@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
-  "$comment": "Checks the structure of the values (maps where the templates expect maps, scalars where they expect scalars) and rejects unknown keys of the chart's own maps (e.g., typos). Scalars are of any scalar type, as tools may set strings, except for the switches ingress.enabled and transfer.enabled (booleans) and values with ranges. tesk.strategy is closed, as a Kubernetes DeploymentStrategy has two fields only. Open on purpose: the maps with Kubernetes' fields (the security contexts of the API, the taskmasters, the filers and the executors, the probes, the resource lists of the resources, ingress.annotations), as in foca-common, and global and enabled, which Helm and parent charts (condition: tesk.enabled) set. Keys of earlier versions of the chart ($defs/removed) pass here, and fail in the templates with their replacements (see tesk.removedValues in templates/_helpers.tpl)",
+  "$comment": "Checks the structure of the values (maps where the templates expect maps, scalars where they expect scalars) and rejects unknown keys of the chart's own maps (e.g., typos). Scalars are of any scalar type, as tools may set strings, except for the switches ingress.enabled and transfer.enabled (booleans) and values with ranges. tesk.strategy is closed, as a Kubernetes DeploymentStrategy has two fields only. Open on purpose: the maps with Kubernetes' fields (the security contexts of the API, the tes-authz sidecar, the taskmasters, the filers and the executors, the probes, the resource lists of the resources, ingress.annotations), as in foca-common, and global and enabled, which Helm and parent charts (condition: tesk.enabled) set. Keys of earlier versions of the chart ($defs/removed) pass here, and fail in the templates with their replacements (see tesk.removedValues in templates/_helpers.tpl)",
   "type": "object",
   "$defs": {
     "scalar": {
@@ -600,7 +600,7 @@
       "properties": {
         "mode": {
           "$ref": "#/$defs/scalar",
-          "description": "auth requires OIDC access tokens of auth.issuers and a decision service (authz.decisionService.url); noauth leaves all endpoints open"
+          "description": "auth requires OIDC access tokens of auth.issuers and a decision service (the tes-authz sidecar, authz.deploy, or authz.decisionService.url); noauth leaves all endpoints open"
         },
         "issuers": {
           "type": [
@@ -729,6 +729,15 @@
           ],
           "description": "How tesk-api validates tokens: jwt (the only one now); empty uses tesk-api's default (jwt)"
         },
+        "taskVisibility": {
+          "enum": [
+            "",
+            "owner",
+            "group",
+            null
+          ],
+          "description": "With mode auth, whose tasks a caller sees: owner (only the tasks that it created) or group (also those of its teams, or all for super admins); empty uses tesk-api's default (owner)"
+        },
         "serviceInfoPublic": {
           "$ref": "#/$defs/scalar",
           "description": "With mode auth, whether GET /service-info answers without a token"
@@ -821,9 +830,105 @@
         "object",
         "null"
       ],
-      "description": "Authorisation by a decision service (OpenID AuthZEN, e.g., tes-authz), with auth.mode auth only",
+      "description": "Authorisation by a decision service (OpenID AuthZEN, e.g., tes-authz, by default as a sidecar), with auth.mode auth only",
       "additionalProperties": false,
       "properties": {
+        "deploy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "tes-authz as a sidecar of the API's pod, with auth.mode auth only; enabled false for an external decision service (decisionService.url)",
+          "properties": {
+            "enabled": {
+              "$ref": "#/$defs/switch",
+              "description": "Whether the chart runs tes-authz as a sidecar"
+            },
+            "image": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "description": "Image of tes-authz",
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "description": "Image repository, without the tag"
+                },
+                "tag": {
+                  "$ref": "#/$defs/scalar",
+                  "description": "Image tag, a release of tes-authz, also with a digest (e.g., 0.1.0@sha256:...)"
+                },
+                "pullPolicy": {
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never",
+                    "",
+                    null
+                  ],
+                  "description": "Pull policy of the sidecar's image; empty leaves Kubernetes' default"
+                }
+              }
+            },
+            "port": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "maximum": 65535,
+              "pattern": "^[1-9][0-9]{0,4}$",
+              "description": "Port of the decision service (its AuthZEN front) on the pod's loopback; not tesk.port or opaPort"
+            },
+            "opaPort": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "maximum": 65535,
+              "pattern": "^[1-9][0-9]{0,4}$",
+              "description": "Port of the decision service's OPA on the pod's loopback; not tesk.port or port"
+            },
+            "resources": {
+              "$ref": "#/$defs/resources",
+              "description": "Resources of the sidecar's container"
+            },
+            "securityContext": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Security context of the sidecar's container (fields of a Kubernetes SecurityContext), merged with the defaults; null removes it"
+            }
+          }
+        },
+        "policy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "Policy data of the tes-authz sidecar (authz.deploy): who may create tasks; not used with an external decision service",
+          "properties": {
+            "entitlementClaim": {
+              "$ref": "#/$defs/text",
+              "description": "The claim with the caller's entitlements; with createEntitlements, one of decisionService.claims"
+            },
+            "createEntitlements": {
+              "$ref": "#/$defs/texts",
+              "description": "Entitlements that let a caller create tasks, compared exactly; empty: no user may create tasks (only the service clients)"
+            },
+            "imagePrefixes": {
+              "$ref": "#/$defs/texts",
+              "description": "Prefixes of the executor images that tasks may use; empty allows any image"
+            }
+          }
+        },
         "decisionService": {
           "type": [
             "object",
@@ -833,7 +938,7 @@
           "properties": {
             "url": {
               "$ref": "#/$defs/secureUrl",
-              "description": "The decision service's AuthZEN evaluation endpoint; required with mode auth, not allowed with noauth"
+              "description": "The AuthZEN evaluation endpoint of an external decision service (deploy.enabled false), which requires it; empty with the sidecar; not allowed with noauth"
             },
             "timeoutSeconds": {
               "type": [

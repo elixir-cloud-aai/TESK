@@ -250,8 +250,9 @@ transfer:
 auth:
   # `auth` requires OIDC access tokens; `noauth` leaves all endpoints open.
   # With `auth`, the chart needs tesk-api 2.1.0 or later (`tesk.image.tag`),
-  # at least one issuer (`issuers`) and a decision service
-  # (`authz.decisionService.url`), and fails without them; see the
+  # at least one issuer (`issuers`) and a decision service (by default the
+  # tes-authz sidecar, `authz.deploy`; else `authz.decisionService.url`),
+  # and fails without them; see the
   # deployment guide (docs/deployment.md, "Authentication and
   # authorisation"). The values of the group model of tesk-api 2.0.0 and
   # earlier (`userInfoUri`, `groups`, `envBaseGroup`, `envSubgroup`,
@@ -304,6 +305,13 @@ auth:
   # How tesk-api validates tokens: `jwt` (the only one now); empty uses
   # tesk-api's default (jwt)
   tokenValidator: ""
+  # Whose tasks a caller sees, with mode auth: `owner` only the ones that it
+  # created (also super admins and team admins), `group` those of its teams
+  # too (team admins) or all (super admins), as before tesk-api 2.1.0. With
+  # mode auth only (which needs tesk-api 2.1.0 or later); the chart fails
+  # with mode noauth. Empty uses tesk-api's default (`owner`); see
+  # https://github.com/elixir-cloud-aai/tesk-api/blob/dev/docs/access-control.md#task-visibility
+  taskVisibility: ""
   # With mode auth: true lets GET /service-info answer without a token, false
   # requires a valid token for it. Needs tesk-api 1.2.0 or later
   # (`tesk.image.tag`); earlier versions ignore this and keep the endpoint
@@ -332,15 +340,80 @@ auth:
 # on `decisionService.url` and ignores the other values): a decision
 # service (OpenID AuthZEN, e.g., tes-authz) decides who may create
 # tasks; every caller gets, lists and cancels only the tasks it created,
-# unless `operations` lets the decision service decide these too. Needs
-# tesk-api 2.1.0 or later; see the deployment guide (docs/deployment.md,
-# "Authentication and authorisation")
+# unless `operations` lets the decision service decide these too. By
+# default, the chart runs tes-authz as a sidecar of the API's pod
+# (`deploy`), with the policy data of `policy`. Needs tesk-api 2.1.0 or
+# later; see the deployment guide (docs/deployment.md, "Authentication and
+# authorisation")
 authz:
+  # The decision service tes-authz (the OPA reference decision service of
+  # https://github.com/elixir-cloud-aai/tes-authz) as a sidecar of the API's
+  # pod, which tesk-api reaches on the pod's loopback (127.0.0.1), with mode
+  # auth only. false: an external decision service (`decisionService.url`)
+  deploy:
+    enabled: true
+    image:
+      repository: docker.io/elixircloud/tes-authz
+      # A release of tes-authz, also with a digest (e.g.,
+      # 0.1.0@sha256:...); its policy is that of the release. The default
+      # is 0.1.0, pinned by the digest of its image (verified as in
+      # tes-authz's docs/image.md)
+      tag: 0.1.0@sha256:ca01827d9861c9025d381cebc71fdcb105ee876502b1e1a4aaceb365e148fef0
+      # `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default
+      pullPolicy: ""
+    # Ports of the decision service (its AuthZEN front) and of its OPA, on
+    # the pod's loopback only; neither may be `tesk.port`, which the pod
+    # shares
+    port: 8090
+    opaPort: 8181
+    # Resources of the sidecar's container (OPA and the front). The limits
+    # are at most 5 times the requests, a ratio that LimitRanges (e.g., on
+    # OpenShift clusters) often enforce
+    resources:
+      limits:
+        cpu: 500m
+        memory: 384Mi
+      requests:
+        cpu: 100m
+        memory: 128Mi
+    # Security context of the sidecar's container, which runs with the
+    # pod's context (`tesk.podSecurityContext`, e.g., its user): no
+    # privilege escalation, no capabilities and a read-only root file
+    # system. Your values are merged with these; null removes a field or
+    # the whole context
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+          - ALL
+  # The policy data of the sidecar (`deploy`), in a ConfigMap: who may
+  # create tasks. tes-authz's reference policy lets a caller create tasks
+  # who has one of `createEntitlements` in its claim `entitlementClaim`, or
+  # is a service client of `auth.issuers` (`serviceClients`, which the chart
+  # lists in the data), if every executor image starts with one of
+  # `imagePrefixes`. Every caller gets, lists and cancels its own tasks. The
+  # chart restarts the API's pod when the data changes. Not used with an
+  # external decision service, whose policy is set there (the chart fails
+  # if `createEntitlements` or `imagePrefixes` is set then)
+  policy:
+    # The claim with the caller's entitlements; with `createEntitlements`,
+    # it must be one of `decisionService.claims`, which tesk-api sends to
+    # the decision service
+    entitlementClaim: eduperson_entitlement
+    # The entitlements that let a caller create tasks, compared exactly,
+    # e.g., [urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu].
+    # Empty: no user may create tasks (only the service clients)
+    createEntitlements: []
+    # Prefixes of the executor images that tasks may use, e.g.,
+    # [docker.io/library/, ghcr.io/my-org/]; empty allows any image
+    imagePrefixes: []
   decisionService:
-    # The decision service's AuthZEN evaluation endpoint, e.g.,
+    # The AuthZEN evaluation endpoint of an external decision service
+    # (`deploy.enabled: false`), which requires it, e.g.,
     # https://authz.example.org/access/v1/evaluation (https, or http to
-    # localhost only). Required with mode auth (the chart fails without
-    # it); not allowed with noauth
+    # localhost only). Empty with the sidecar, whose URL the chart sets (it
+    # fails if this is set then); not allowed with noauth
     url: ""
     # How long a decision may take, 1 to 60 seconds; without one in time,
     # creating a task gives 503. null uses tesk-api's default (2)
@@ -350,11 +423,13 @@ authz:
     # entitlements that a policy checks; empty sends none
     claims:
       - eduperson_entitlement
-    # A bearer credential for the decision service, if it requires one: the
-    # chart mounts the key `key` of the Secret `name` (in the release's
-    # namespace, not created by the chart) as a file into the API's
-    # container, and tesk-api reads it for every request (one line of
-    # printable ASCII without spaces). Empty `name`: no credential
+    # A bearer credential for an external decision service, if it requires
+    # one: the chart mounts the key `key` of the Secret `name` (in the
+    # release's namespace, not created by the chart) as a file into the
+    # API's container, and tesk-api reads it for every request (one line of
+    # printable ASCII without spaces). Empty `name`: no credential. The
+    # sidecar takes none, as only its own pod reaches it: the chart fails if
+    # `name` is set with `deploy.enabled`
     credentialSecret:
       name: ""
       key: credential
@@ -379,7 +454,9 @@ authz:
 serviceInfo:
   # Name of a ConfigMap of your own with the key `service-info.yaml`, in the
   # release's namespace, instead of the chart's; the other fields are then
-  # not used, but still checked against the schema
+  # not used, but still checked against the schema, except `id`, which the
+  # tes-authz sidecar's policy data take (`authz.deploy`): set it to the ID
+  # in your ConfigMap
   existingConfigMap: ""
   # Unique ID of this deployment, in reverse domain notation, e.g.,
   # org.example.tes (required). The notes remind you while it is this

@@ -29,14 +29,25 @@ tesk-api gets an empty client ID for the Swagger UI then; set
 access control of tesk-api 2.1.0
 ([#344](https://github.com/elixir-cloud-aai/TESK/issues/344)): tesk-api
 checks JWT access tokens itself, against the keys of the issuers that you
-list (`auth.issuers`), and a decision service (`authz.decisionService`,
-e.g., [tes-authz](https://github.com/elixir-cloud-aai/tes-authz)) decides
-who may create tasks. The group model is gone, without a transition:
+list (`auth.issuers`), and a decision service decides who may create
+tasks: by default
+[tes-authz](https://github.com/elixir-cloud-aai/tes-authz) 0.1.0, which
+the chart runs as a sidecar of the API
+([#345](https://github.com/elixir-cloud-aai/TESK/issues/345)), with the
+policy data of `authz.policy`, or one that you run yourself
+(`authz.deploy.enabled: false` and `authz.decisionService.url`). The
+default is now `owner`, without a transition:
 every caller gets, lists and cancels only the tasks that it created (see
 [Authentication and
 authorisation](deployment.md#authentication-and-authorisation)). With
 `auth.mode: noauth`, nothing changes, unless your values set one of the
 removed values below.
+
+To keep the visibility of tasks of tesk-api 2.0.0 (team admins see all
+tasks of their teams, super admins all tasks), set the new value
+`auth.taskVisibility: group`
+([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)); empty
+uses tesk-api's default, `owner`.
 
 With `auth.mode: auth`, the chart needs tesk-api 2.1.0 or later
 (`tesk.image.tag`), and fails with an older one: tesk-api 2.0.0 doesn't
@@ -55,7 +66,7 @@ installation, also with `auth.mode: noauth`, naming what replaces them:
 | `auth.tokenClients` | `auth.issuers[].serviceClients`, under the issuer of the clients. |
 
 Convert the values as in this example (values of chart 0.4.0 first, then
-those of this chart; client IDs and the URL of the decision service are
+those of this chart, with the tes-authz sidecar; client IDs are
 examples):
 
 ```yaml
@@ -89,10 +100,12 @@ auth:
       serviceClients:
         - clientId: my-gateway
 authz:
-  decisionService:
-    url: https://tes-authz.example.org/access/v1/evaluation
-    # The default: the claim that the policy decides by
-    claims: [eduperson_entitlement]
+  # The tes-authz sidecar (the default): who may create tasks
+  policy:
+    # The values of auth.claim, or your environment's group as an
+    # entitlement
+    createEntitlements:
+      - "urn:geant:lifescience-ri.eu:group:my-vo:tesk#aai.lifescience-ri.eu"
 ```
 
 1. **Issuers.** List the issuer of your users' tokens (exactly as in their
@@ -111,14 +124,24 @@ authz:
    false` has no replacement: a client's token needs the client ID as
    `sub`. `requireAtJwt` is now `auth.requireAccessTokenType`, and holds for
    all tokens; `tokenClients.claim` is `auth.issuers[].clientClaim`.
-3. **Decision service.** Deploy a decision service, e.g., tes-authz, with
-   a policy that allows those who may create tasks, e.g., the members of
-   the groups that were your environment and team groups, or the values of
-   `auth.claim`, and set its URL (see [Decision
-   service](deployment.md#decision-service)). Without it, the chart fails
-   with `auth.mode: auth`. Admins and team admins have no rights of their
-   own any more: operators handle other users' tasks with `kubectl`, or
-   let the decision service decide getting, listing and cancelling too
+3. **Decision service.** The chart runs tes-authz as a sidecar of the
+   API by default (`authz.deploy`): list those who may create tasks in
+   `authz.policy.createEntitlements`, as exact values of their claim
+   `eduperson_entitlement` (`authz.policy.entitlementClaim`), e.g., the
+   values of `auth.claim`, or the entitlements of the groups that were
+   your environment and team groups (each group exactly: the sidecar
+   compares no prefixes, so list subgroups one by one). The service
+   clients of `auth.issuers` may create tasks too; nobody else may, also
+   with an empty list (the notes of `helm install` warn then). To restrict
+   the images of tasks, set `authz.policy.imagePrefixes` (see [The tes-authz
+   sidecar](deployment.md#the-tes-authz-sidecar)). To use a decision
+   service of your own instead (e.g., tes-authz with another policy), set
+   `authz.deploy.enabled: false` and its URL,
+   `authz.decisionService.url` (see [An external decision
+   service](deployment.md#an-external-decision-service)). Admins and team
+   admins have no rights of their own any more: operators handle other
+   users' tasks with `kubectl`, or let a decision service with a policy of
+   its own decide getting, listing and cancelling too
    (`authz.operations`).
 4. **Old tasks.** Tasks created before tesk-api 2.1.0 recorded the bare
    `sub` (or, before 1.2.0, a label of it) as their creator: they belong to
@@ -133,6 +156,16 @@ until the rollout has completed, so for a moment requests get different
 answers depending on the pod. Keep the default strategy `Recreate` for this
 upgrade, which stops the old pod first, or keep traffic away from the API
 until `kubectl rollout status deployment/<prefix>-api` reports completion.
+
+The sidecar adds a container to the API's pod, with resources of its own
+(`authz.deploy.resources`: requests of 100m CPU and 128Mi memory, limits of
+500m CPU and 384Mi memory), which count against the namespace's quotas, and
+pulls the image `docker.io/elixircloud/tes-authz` by digest. Where nodes
+can't reach Docker Hub, copy it to a mirror with its digest kept (e.g.,
+`crane copy`) and set `authz.deploy.image.repository`, or set
+`authz.deploy.image.tag` to the mirror's own tag and digest. Its policy data
+are in the ConfigMap `<prefix>-authz-policy`; the chart restarts the API's
+pod when they change.
 
 Upgrade with your values files, not with `helm upgrade --reuse-values`:
 that keeps the values of chart 0.4.0, also its defaults of the removed
