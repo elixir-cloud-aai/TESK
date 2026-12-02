@@ -231,8 +231,9 @@ artifact as `TES`, the form that tesk-api reads, and tesk-api serves it as
 out, and tesk-api reports the version of its running image, which stays
 right when only the image changes (e.g., after an automatic patch upgrade
 by a [Pubgrade](https://github.com/elixir-cloud-aai/Pubgrade) sidecar, or
-`kubectl set image`); for earlier releases and tags that aren't versions
-(e.g., `dev`), it sets the tag of tesk-api's image, `tesk.image.tag`,
+`kubectl set image`); for earlier releases and tags that aren't SemVer
+versions (e.g., `dev`, `sha-156724f`, or tesk-api's pre-releases such as
+`2.1.2rc1`), it sets the tag of tesk-api's image, `tesk.image.tag`,
 without a digest (`<tag>@sha256:…`), by default the chart's `appVersion`,
 which stays at that tag until the next `helm upgrade`. From tesk-api 2.0.0 on, it also sets
 `tesResources_backend_parameters: []` (TES 1.1): TESK supports no backend

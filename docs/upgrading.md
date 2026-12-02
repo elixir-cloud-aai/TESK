@@ -20,7 +20,8 @@ info, and tesk-api reports the version of its running image
 service info kept the tag that Helm deployed when only the image changed
 (e.g., an automatic patch upgrade by a Pubgrade sidecar). Nothing to
 change in your values. With an earlier tesk-api, or a tag that isn't a
-version, the chart still sets the tag, until a `helm upgrade` to tesk-api
+SemVer version (e.g., `dev`, or a pre-release such as `2.1.2rc1`), the
+chart still sets the tag, until a `helm upgrade` to tesk-api
 2.1.2 or later. The new value `serviceInfo.version` overrides the version
 (empty by default; set it only if you must report another one).
 

@@ -759,8 +759,11 @@ fields are left out; the fields that the GA4GH service-info specification
 requires fail if empty. `type` (the TES version that TESK runs: 1.1.0 from
 tesk-api 2.0.0 and taskmaster 0.12.0 on, also for their pre-releases and
 for tags that aren't versions, e.g., dev (`tesk.tes11`); 1.0.0 before,
-also for tesk-api 2.0.0 with an older taskmaster) and `version` (the tag of
-tesk-api's image) are set here, and from tesk-api 2.0.0 on, also
+also for tesk-api 2.0.0 with an older taskmaster) and `version` are set
+here: `serviceInfo.version` if set; else nothing for SemVer tags of
+tesk-api 2.1.2 or later, which report the version of their build
+(`tesk.apiReportsVersion`); else the tag of tesk-api's image. From
+tesk-api 2.0.0 on, also
 `tesResources_backend_parameters: []` (TES 1.1): TESK supports no backend
 parameters, and earlier tesk-api releases can't read the service info
 with the key.
