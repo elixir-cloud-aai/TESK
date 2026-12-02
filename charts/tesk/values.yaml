@@ -35,8 +35,10 @@ tesk:
   # Image of the API (tesk-api)
   image:
     repository: docker.io/elixircloud/tesk-api
-    # Defaults to the chart's `appVersion`
-    tag: ""
+    # The chart's `appVersion` (2.1.0), pinned by the digest of its image;
+    # empty uses `appVersion` without a digest. Also with a digest
+    # (`<tag>@sha256:<digest>`)
+    tag: 2.1.0@sha256:692f1941083121573c182ad9b2fa6faadf141a6ec5b3b8e0e1c406e39629d5f7
     # `Always`, `IfNotPresent` or `Never`; empty leaves Kubernetes' default
     pullPolicy: ""
   # Port of the API's container and Service
@@ -47,7 +49,7 @@ tesk:
   taskmaster:
     image:
       repository: docker.io/elixircloud/tesk-core-taskmaster
-      tag: 0.12.0
+      tag: 0.13.0
     # Security context of the taskmasters' pods and of their container
     # (fields of a Kubernetes PodSecurityContext and SecurityContext, as in
     # a manifest), e.g., for namespaces that enforce the `restricted` Pod
@@ -69,7 +71,7 @@ tesk:
   filer:
     image:
       repository: docker.io/elixircloud/tesk-core-filer
-      tag: 0.12.0
+      tag: 0.13.0
     # Security context of the filer's pods and of its container (fields of
     # a Kubernetes PodSecurityContext and SecurityContext), which replace
     # the taskmaster's defaults: from 0.12.0 on, non-root with the
@@ -92,10 +94,9 @@ tesk:
     podSecurityContext: null
     securityContext: null
     # Resources of the filer's container (`requests` and `limits`, as in
-    # Kubernetes), which replace the taskmaster's default (from the release
-    # after 0.12.0 on, tesk-core#164: requests of 100m CPU and 128Mi
-    # memory, limits of 1 CPU and 512Mi memory; 0.12.0 has none); `{}`
-    # sets none, null keeps
+    # Kubernetes), which replace the taskmaster's default (from 0.13.0 on,
+    # tesk-core#164: requests of 100m CPU and 128Mi memory, limits of 1
+    # CPU and 512Mi memory; 0.12.0 has none); `{}` sets none, null keeps
     # the default. The chart passes the quantities on as strings, which the
     # taskmaster needs. Needs taskmaster 0.12.0 or later
     resources: null

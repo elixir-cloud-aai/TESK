@@ -810,7 +810,8 @@ organization:
 {{- if include "tesk.isSet" $info.environment }}
 environment: {{ include "tesk.yamlText" (dict "value" $info.environment "key" "serviceInfo.environment") }}
 {{- end }}
-version: {{ include "tesk.apiImageTag" . | toJson }}
+{{- /* The tag of the API's image, without a digest (`<tag>@sha256:...`) */}}
+version: {{ regexReplaceAll "@.*$" (include "tesk.apiImageTag" .) "" | toJson }}
 {{- with $info.storage }}
 storage:
 {{- range . }}

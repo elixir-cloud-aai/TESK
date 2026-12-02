@@ -42,6 +42,14 @@ from tests.helm import (
     sidecar,
 )
 
+# The default tag of tesk-api's image: 2.1.0, pinned by the digest of its
+# image index (verified with cosign and `gh attestation verify`: signed by
+# tesk-api's release workflow at refs/tags/v2.1.0, commit 23b754c)
+API_TAG = (
+    "2.1.0@sha256:692f1941083121573c182ad9b2fa6faadf141a6ec5b3b8e0e1c406e39629d5f7"
+)
+
+
 # What replaces the values of the group model of tesk-api 2.0.0 and earlier,
 # and the section of the upgrade notes that the error links to
 NO_GROUPS = (
@@ -208,11 +216,10 @@ def test_defaults() -> None:
     ]
     variables = env(manifests)
     tesk = VALUES["tesk"]
-    # The tag of the API's image defaults to the chart's `appVersion`
-    assert tesk["image"]["tag"] == ""
-    assert container(manifests)["image"] == (
-        f"{tesk['image']['repository']}:{METADATA['appVersion']}"
-    )
+    # The tag of the API's image is the chart's `appVersion`, pinned by the
+    # digest of its image index (`test_api_image_pin`)
+    assert tesk["image"]["tag"] == API_TAG
+    assert container(manifests)["image"] == f"{tesk['image']['repository']}:{API_TAG}"
     assert "imagePullPolicy" not in container(manifests)
     assert (
         variables["TESK_API_TASKMASTER_IMAGE_NAME"]
@@ -250,17 +257,17 @@ def test_defaults() -> None:
 
 
 def test_default_images() -> None:
-    """By default, the chart deploys tesk-api 2.0.0 with tesk-core 0.12.0.
+    """By default, the chart deploys tesk-api 2.1.0 with tesk-core 0.13.0.
 
-    The taskmaster 0.12.0 labels filer jobs so that only tesk-api 2.0.0 and
-    later tell them from executor jobs; the defaults are a matching pair
-    (see docs/upgrading.md).
+    A matching pair: taskmasters from 0.12.0 on need tesk-api 2.0.0 or later
+    (see docs/upgrading.md); tesk-api is pinned by digest.
     """
     manifests = render()
     variables = env(manifests)
-    assert container(manifests)["image"].endswith(":2.0.0")
-    assert variables["TESK_API_TASKMASTER_IMAGE_VERSION"] == "0.12.0"
-    assert variables["TESK_API_TASKMASTER_FILER_IMAGE_VERSION"] == "0.12.0"
+    assert container(manifests)["image"].endswith(f":{API_TAG}")
+    assert API_TAG.startswith("2.1.0@")
+    assert variables["TESK_API_TASKMASTER_IMAGE_VERSION"] == "0.13.0"
+    assert variables["TESK_API_TASKMASTER_FILER_IMAGE_VERSION"] == "0.13.0"
 
 
 def test_port() -> None:
@@ -3449,7 +3456,7 @@ def test_service_info_defaults() -> None:
     (`version` to the tag of the API's image).
     """
     manifests = render()
-    assert container(manifests)["image"].endswith(f":{METADATA['appVersion']}")
+    assert container(manifests)["image"].endswith(f":{API_TAG}")
     info, text = _service_info()
     assert info == {
         "id": "uk.ac.ebi.tsc.tesk",
@@ -3558,6 +3565,27 @@ def test_service_info_version(tag: str) -> None:
     assert container(manifests)["image"].endswith(f":{tag}")
     config = get(manifests, "ConfigMap", "tesk-service-info")
     assert yaml.safe_load(config["data"]["service-info.yaml"])["version"] == tag
+
+
+@pytest.mark.parametrize(
+    ("tag", "version"),
+    [
+        (API_TAG, "2.1.0"),
+        ("2.2.0@sha256:" + "a" * 64, "2.2.0"),
+        ("sha-156724f@sha256:" + "b" * 64, "sha-156724f"),
+    ],
+)
+def test_service_info_version_digest(tag: str, version: str) -> None:
+    """A digest of the API's image tag is left out of the service info's version.
+
+    Args:
+        tag: `tesk.image.tag`, with a digest.
+        version: The version of the service info.
+    """
+    manifests = render("--set-string", f"tesk.image.tag={tag}")
+    assert container(manifests)["image"].endswith(f":{tag}")
+    config = get(manifests, "ConfigMap", "tesk-service-info")
+    assert yaml.safe_load(config["data"]["service-info.yaml"])["version"] == version
 
 
 def test_service_info_version_number(tmp_path: Path) -> None:
@@ -4149,6 +4177,8 @@ CORE_DEV = (
 )
 FILER_OLD = ("--set", "tesk.filer.image.tag=v0.10.6")
 FILER_OLD_BARE = ("--set", "tesk.filer.image.tag=0.10.6")
+# The filer of the release before the chart's default, for pinned taskmasters
+FILER_0_12 = ("--set", "tesk.filer.image.tag=0.12.0")
 USER = ("--set", "ftp.username=user")
 PASSWORD = ("--set", "ftp.password=s3cr3t")
 
@@ -5570,8 +5600,8 @@ def test_seconds_invalid_range(args: tuple[str, ...], message: str) -> None:
         ((), False),
         (("--set", "tesk.taskmaster.image.tag=v0.10.6", *FILER_DEV), True),
         (("--set", "tesk.taskmaster.image.tag=0.10.6", *FILER_DEV), True),
-        (("--set", "tesk.taskmaster.image.tag=v0.12.0"), False),
-        (("--set", "tesk.taskmaster.image.tag=0.12.0"), False),
+        (("--set", "tesk.taskmaster.image.tag=v0.12.0", *FILER_0_12), False),
+        (("--set", "tesk.taskmaster.image.tag=0.12.0", *FILER_0_12), False),
         (("--set", "tesk.taskmaster.image.tag=dev", *FILER_OLD), False),
         (("--set", "tesk.taskmaster.image.tag=dev"), False),
     ],
@@ -5788,8 +5818,8 @@ def test_image_releases_match(taskmaster: str, filer: str) -> None:
 @pytest.mark.parametrize(
     ("args", "taskmaster", "filer"),
     [
-        (("--set", "tesk.taskmaster.image.tag=v0.10.6"), "v0.10.6", "0.12.0"),
-        (("--set", "tesk.filer.image.tag=0.10.6"), "0.12.0", "0.10.6"),
+        (("--set", "tesk.taskmaster.image.tag=v0.10.6"), "v0.10.6", "0.13.0"),
+        (("--set", "tesk.filer.image.tag=0.10.6"), "0.13.0", "0.10.6"),
         (
             (
                 "--set",
@@ -6113,17 +6143,30 @@ def test_restricted_values_documented() -> None:
     assert documented == smoke
 
 
-def test_restricted_values_pin() -> None:
-    """The smoke test pins tesk-api only while the chart deploys an older one.
+def test_api_image_pin() -> None:
+    """The default tag of tesk-api is the chart's `appVersion` with a digest.
 
-    Once the chart's `appVersion` is 2.1.0 or later, the pin of a dev build
-    must go.
+    A release prep that changes `appVersion` must pin the new release's
+    digest too; an empty tag would deploy `appVersion` without one.
+    """
+    tag = VALUES["tesk"]["image"]["tag"]
+    assert re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", tag)
+    assert tag.split("@")[0] == METADATA["appVersion"]
+
+
+def test_restricted_values_pin() -> None:
+    """The smoke tests don't pin tesk-api once the chart deploys 2.1.0.
+
+    Their pins of dev builds of tesk-api went with the release prep that
+    set `appVersion` 2.1.0; the check guards against new ones.
     """
     major, minor, *_ = (int(part) for part in METADATA["appVersion"].split("."))
     for path in (RESTRICTED_VALUES, AUTH_SMOKE_VALUES):
         smoke = yaml.safe_load(path.read_text())
         if (major, minor) >= (2, 1):
-            assert "image" not in smoke["tesk"], f"remove the tesk-api pin of {path}"
+            assert "image" not in smoke.get("tesk", {}), (
+                f"remove the tesk-api pin of {path}"
+            )
 
 
 AUTH_SMOKE_VALUES = CHART.parents[1] / "tests" / "smoke" / "auth" / "values.yaml"

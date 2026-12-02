@@ -6,9 +6,9 @@
 # newer docs of that repository
 tesk-api:
   repository: elixir-cloud-aai/tesk-api
-  # v2.0.0: build: update the 2.0.0 release prep again (#198)
-  ref: "9d73a31c56e992cea672c49012a5c6b93262030f"
+  # v2.1.0: build: prepare the 2.1.0 release (#243)
+  ref: "23b754cb36b9d016e4db3c6f7af623fb99a7f4ca"
 tesk-core:
   repository: elixir-cloud-aai/tesk-core
-  # v0.12.0: build: prepare the 0.12.0 release (#157)
-  ref: "b78d5c9e7f3e6cb06d68a2ca18f1d2a89d351e75"
+  # v0.13.0: docs: date and notes of 0.13.0 after #169 (#172)
+  ref: "63cd9b95d886436b7e8a471197371ddbd107908b"

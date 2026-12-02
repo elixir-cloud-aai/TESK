@@ -5,13 +5,6 @@
 # loopback (tesk-api accepts plain http to localhost only). `matrix.sh`
 # uses the same issuer, clients and entitlement. The chart's tests render
 # them too (tests/test_chart.py)
-tesk:
-  image:
-    # tesk-api `dev` at 156724f, with the access control of 2.1.0
-    # (tesk-api#232 and before), pinned by digest below, until
-    # tesk-api 2.1.0 is released: the chart's release prep that sets
-    # `appVersion` 2.1.0 removes it (a chart test fails while both are set)
-    tag: sha-156724f2091d074b4c0e991e64ee02afd48206ee@sha256:d1cc72ce9f2a8b17f57234eb9a20356a8686ea6974016a89987941f2499d2334
 auth:
   mode: auth
   issuers:
