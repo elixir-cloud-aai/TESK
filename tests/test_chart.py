@@ -3145,6 +3145,24 @@ def test_auth_without_client_secret(args: tuple[str, ...]) -> None:
 
 
 @pytest.mark.parametrize(
+    "args", [(), ("--set", "auth.clientId="), ("--set", "auth.clientId=null")]
+)
+def test_auth_without_client_id(args: tuple[str, ...]) -> None:
+    """Without `auth.clientId`, the secret's `id` is empty, not null.
+
+    The API server refuses a null value in `stringData` (a server-side dry
+    run or apply fails with "unknown object type nil"), although Helm
+    accepts it; empty, as `secret`, also clears a value set before.
+
+    Args:
+        args: More `helm template` arguments.
+    """
+    manifests = render(*AUTH, *args)
+    secret = get(manifests, "Secret", "tesk-oauth-client")
+    assert secret["stringData"] == {"id": "", "secret": ""}
+
+
+@pytest.mark.parametrize(
     ("args", "expected"),
     [
         ((), "true"),
@@ -4498,18 +4516,44 @@ def test_secret_numbers_values_file(
     }
 
 
+def test_oauth_client_checksum() -> None:
+    """A checksum of the OAuth client's data restarts the API's pod on changes.
+
+    tesk-api reads the client ID from the Secret into a variable at startup
+    only. The checksum is of the Secret's data only, so that the chart's
+    version or labels don't restart the pod.
+    """
+
+    def checksum(*args: str) -> str | None:
+        manifests = render(*args)
+        metadata = get(manifests, "Deployment", "tesk-api")["spec"]["template"]
+        return metadata["metadata"].get("annotations", {}).get("checksum/oauth-client")
+
+    assert checksum() is None
+    unset = checksum(*AUTH)
+    first = checksum(*AUTH, "--set", "auth.clientId=first")
+    second = checksum(*AUTH, "--set", "auth.clientId=second")
+    secret = checksum(
+        *AUTH, "--set", "auth.clientId=first", "--set", "auth.clientSecret=s"
+    )
+    assert len({unset, first, second, secret}) == 4
+    # Of the Secret's data only
+    data = 'id: "first"\nsecret: ""'
+    assert first == hashlib.sha256(data.encode()).hexdigest()
+
+
 def test_secret_unset() -> None:
-    """Unset credentials render as before: null, the client secret empty.
+    """Unset credentials render empty, not null.
 
     Without FTP credentials, there is no FTP secret (see
-    `test_ftp_secret_credentials`). The client ID stays null, not an empty
-    string; the deprecated client secret is empty, so that an upgrade clears
-    it.
+    `test_ftp_secret_credentials`). The client ID and the deprecated client
+    secret are empty strings: the API server refuses null in `stringData`
+    (see `test_auth_without_client_id`), and an upgrade clears them.
     """
     manifests = render(*AUTH)
     assert find(manifests, "Secret", "tesk-ftp") is None
     assert get(manifests, "Secret", "tesk-oauth-client")["stringData"] == {
-        "id": None,
+        "id": "",
         "secret": "",
     }
 
