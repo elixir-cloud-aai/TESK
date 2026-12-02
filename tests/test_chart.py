@@ -4516,6 +4516,30 @@ def test_secret_numbers_values_file(
     }
 
 
+def test_oauth_client_checksum() -> None:
+    """A checksum of the OAuth client's data restarts the API's pod on changes.
+
+    tesk-api reads the client ID from the Secret into a variable at startup
+    only. The checksum is of the Secret's data only, so that the chart's
+    version or labels don't restart the pod.
+    """
+
+    def checksum(*args: str) -> str | None:
+        manifests = render(*args)
+        metadata = get(manifests, "Deployment", "tesk-api")["spec"]["template"]
+        return metadata["metadata"].get("annotations", {}).get("checksum/oauth-client")
+
+    assert checksum() is None
+    unset = checksum(*AUTH)
+    first = checksum(*AUTH, "--set", "auth.clientId=first")
+    second = checksum(*AUTH, "--set", "auth.clientId=second")
+    assert None not in (unset, first, second)
+    assert len({unset, first, second}) == 3
+    # Of the Secret's data only
+    data = 'id: "first"\nsecret: ""'
+    assert first == hashlib.sha256(data.encode()).hexdigest()
+
+
 def test_secret_unset() -> None:
     """Unset credentials render empty, not null.
 
