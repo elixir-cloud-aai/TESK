@@ -56,7 +56,9 @@ deployment of the chart:
   a digest). Values that pin `tesk.image.tag`,
   `tesk.taskmaster.image.tag` or `tesk.filer.image.tag` keep theirs; the
   taskmaster's and the filer's tags must stay the same release. A digest
-  in `tesk.image.tag` is left out of the service info's `version`.
+  in `tesk.image.tag` is left out of the service info's `version`. If
+  you pull from a mirror, copy the image with its digest (for example
+  with `crane copy`) or set `tesk.image.tag` to the mirror's tag.
 
 ### OAuth client ID: empty if unset, restarts on changes
 
