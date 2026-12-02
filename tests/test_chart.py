@@ -259,9 +259,8 @@ def test_defaults() -> None:
 def test_default_images() -> None:
     """By default, the chart deploys tesk-api 2.1.0 with tesk-core 0.13.0.
 
-    The taskmaster 0.12.0 labels filer jobs so that only tesk-api 2.0.0 and
-    later tell them from executor jobs; the defaults are a matching pair
-    (see docs/upgrading.md).
+    A matching pair: taskmasters from 0.12.0 on need tesk-api 2.0.0 or later
+    (see docs/upgrading.md); tesk-api is pinned by digest.
     """
     manifests = render()
     variables = env(manifests)
@@ -6156,10 +6155,10 @@ def test_api_image_pin() -> None:
 
 
 def test_restricted_values_pin() -> None:
-    """The smoke test pins tesk-api only while the chart deploys an older one.
+    """The smoke tests don't pin tesk-api once the chart deploys 2.1.0.
 
-    Once the chart's `appVersion` is 2.1.0 or later, the pin of a dev build
-    must go.
+    Their pins of dev builds of tesk-api went with the release prep that
+    set `appVersion` 2.1.0; the check guards against new ones.
     """
     major, minor, *_ = (int(part) for part in METADATA["appVersion"].split("."))
     for path in (RESTRICTED_VALUES, AUTH_SMOKE_VALUES):

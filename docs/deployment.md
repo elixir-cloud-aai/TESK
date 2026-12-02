@@ -318,8 +318,9 @@ helm template tesk charts/tesk --namespace tesk \
 ```
 
 This covers the API's pod only. The filer pods of taskmaster and filer
-0.12.0 and later (the chart's default is 0.13.0) ask for the `RuntimeDefault` profile too (see
-the [filer's pod security](tesk-core/filer.md#pod-security)); on such
+0.12.0 and later (the chart's default is 0.13.0) ask for the
+`RuntimeDefault` profile too (see the [filer's pod
+security](tesk-core/filer.md#pod-security)); on such
 clusters, e.g., CSC Rahti, replace the filer's pod security context:
 
 ```yaml
@@ -842,7 +843,8 @@ the taskmaster's job is created but never gets a pod, and the task stays
 without a CPU limit (or request) in the same way: tesk-api 2.1.0 gives the
 taskmasters and the executors CPU limits by default, and the filers get
 theirs from `tesk.filer.resources`. Such namespaces need tesk-api 2.1.0 or
-later (`tesk.image.tag`) and taskmaster and filer 0.12.0 or later:
+later (`tesk.image.tag`) and taskmaster and filer 0.12.0 or later (the
+chart's default is 0.13.0):
 
 ```yaml
 tesk:
