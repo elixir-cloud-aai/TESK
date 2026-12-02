@@ -3,9 +3,11 @@
 # `.github/actions/install-chart`, which applies them to the release's
 # namespace (and labels it to enforce the `restricted` Pod Security
 # Standard) before installing the chart: a quota on `limits.cpu`, which
-# refuses containers without a CPU limit, and a default memory limit of
-# 512Mi for containers without one. One document (a List), as the YAML
-# check of pre-commit expects
+# refuses containers without a CPU limit, a default memory limit of 512Mi
+# for containers without one, and a maximum of 4Gi, which refuses the pods
+# of tasks that ask for more (the deployment check's refused task,
+# `REFUSED_RAM_GB`). One document (a List), as the YAML check of pre-commit
+# expects
 apiVersion: v1
 kind: List
 items:
@@ -25,3 +27,5 @@ items:
         - type: Container
           default:
             memory: 512Mi
+          max:
+            memory: 4Gi

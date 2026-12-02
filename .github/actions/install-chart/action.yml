@@ -5,11 +5,12 @@
 # default Ingress has no controller on kind), then run the check script for
 # deployed instances (`tests/smoke/deployment.sh`, without auth: the
 # default values have `auth.mode: noauth`), which runs two tasks to
-# completion (one with an input, which starts a filer pod) and cancels one,
-# and finally check that the filer's job completed with the filer's
-# hardened defaults (`tests/smoke/check-filer.sh`). With `restricted:
-# true`, the namespace enforces the `restricted` Pod Security Standard and
-# has a quota on `limits.cpu` and a default memory limit
+# completion (one with an input, which starts a filer pod) and cancels one
+# (and, with `restricted: true`, runs one that the namespace refuses, which
+# must end SYSTEM_ERROR), and finally check that the filer's job completed
+# with the filer's hardened defaults (`tests/smoke/check-filer.sh`). With
+# `restricted: true`, the namespace enforces the `restricted` Pod Security Standard and
+# has a quota on `limits.cpu`, a default memory limit and a maximum
 # (`tests/smoke/restricted/quota.yaml`), and the chart gets the values for
 # such namespaces (`tests/smoke/restricted/values.yaml`), so that every pod
 # of the chart and of the tasks must meet them. With `auth: true` (which
@@ -190,6 +191,11 @@ runs:
         # job's timeout, with the diagnostics below
         TASK_TIMEOUT: "300"
         AUTH: ${{ inputs.auth }}
+        # Above the maximum of the restricted case's LimitRange
+        # (`tests/smoke/restricted/quota.yaml`), so that Kubernetes refuses
+        # the executor's pod, and the task must end SYSTEM_ERROR at once
+        # (the taskmasters' role lets them list events)
+        REFUSED_RAM_GB: ${{ inputs.restricted == 'true' && '8' || '' }}
       shell: bash
       # A port forward of its own, on another port than the step above, so
       # that one left over doesn't answer instead; restarted whenever it
