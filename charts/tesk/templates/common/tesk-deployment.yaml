@@ -13,6 +13,15 @@ whole chart */ -}}
 {{- $ftpSecretName := include "tesk.ftpSecretName" . -}}
 {{- $executorSecurityContext := include "tesk.executorSecurityContext" . -}}
 {{- $serviceInfo := include "tesk.serviceInfo" . -}}
+{{- $authzCredentialSecret := include "tesk.authzCredentialSecret" . -}}
+{{- /* The access control's variables first, as they fail on values that
+the sidecar's templates don't check (e.g., mode auth with an old tesk-api) */ -}}
+{{- $authEnv := include "tesk.authEnv" . -}}
+{{- $authzSidecar := include "tesk.authzSidecar" . -}}
+{{- $authzPolicy := "" -}}
+{{- if $authzSidecar -}}
+{{- $authzPolicy = include "tesk.authzPolicyData" . -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -44,14 +53,18 @@ spec:
       labels:
         {{- include "tesk.selectorLabels" . | nindent 8 }}
       {{- /* tesk-api reads the executors' ConfigMap only at startup, and
-      the service info at startup and then every hour */}}
-      {{- if or $executorSecurityContext $serviceInfo }}
+      the service info at startup and then every hour; the sidecar reads
+      its policy data at startup only */}}
+      {{- if or $executorSecurityContext $serviceInfo $authzPolicy }}
       annotations:
         {{- with $executorSecurityContext }}
         checksum/executor-config: {{ sha256sum . }}
         {{- end }}
         {{- with $serviceInfo }}
         checksum/service-info: {{ sha256sum . }}
+        {{- end }}
+        {{- with $authzPolicy }}
+        checksum/authz-policy: {{ sha256sum . }}
         {{- end }}
       {{- end }}
     spec:
@@ -189,21 +202,10 @@ spec:
         - name: TESK_API_TASKMASTER_ENVIRONMENT_NETRC_SECRET_NAME
           value: {{ . }}
         {{- end }}
-        {{- /* The OIDC provider and its group names: only when set (also
-        if YAML reads them as 0 or false), so that tesk-api's defaults apply
-        otherwise. Whole numbers from values files are rendered as written,
-        as the secrets are (tesk.secretValue), not in scientific notation */}}
-        {{- $groups := default dict .Values.auth.groups }}
+        {{- /* The Swagger UI's provider endpoints and scopes: only when set,
+        so that tesk-api's defaults apply otherwise */}}
         {{- $swaggerOauth := default dict .Values.auth.swaggerOauth }}
         {{- range $variable, $value := dict
-          "SECURITY_OAUTH2_RESOURCE_USER_INFO_URI" .Values.auth.userInfoUri
-          "TESK_API_AUTHORISATION_GROUPS_CLAIM" $groups.claim
-          "TESK_API_AUTHORISATION_GROUP_PREFIX" $groups.prefix
-          "TESK_API_AUTHORISATION_GROUP_SUFFIX" $groups.suffix
-          "TESK_API_AUTHORISATION_PARENT_GROUP" $groups.parentGroup
-          "TESK_API_AUTHORISATION_ENV_SUBGROUP" .Values.auth.envSubgroup
-          "TESK_API_AUTHORISATION_BASE_GROUP" .Values.auth.envBaseGroup
-          "TESK_API_AUTHORISATION_ADMIN_SUBGROUP" $groups.adminSubgroup
           "TESK_API_SWAGGER_OAUTH_AUTHORIZATION_ENDPOINT" $swaggerOauth.authorizationEndpoint
           "TESK_API_SWAGGER_OAUTH_TOKEN_ENDPOINT" $swaggerOauth.tokenEndpoint
           "TESK_API_SWAGGER_OAUTH_SCOPES" $swaggerOauth.scopes }}
@@ -218,41 +220,10 @@ spec:
         - name: TESK_API_SERVICE_INFO_PUBLIC
           value: {{ .Values.auth.serviceInfoPublic | quote }}
         {{- end }}
-        {{- /* Tasks of tesk-api before 1.2.0, by their old creator label:
-        only with mode auth (noauth matches no tasks to creators) and when
-        on; otherwise tesk-api's default (off) applies */}}
-        {{- if and (eq (toString .Values.auth.mode) "auth") (eq (toString .Values.auth.legacyUserLabels) "true") }}
-        - name: TESK_API_AUTHORISATION_LEGACY_USER_LABELS
-          value: "true"
-        {{- end }}
-        {{- /* Authorisation without groups, by a claim of the user info:
-        only with mode auth (noauth leaves all endpoints open) and when on;
-        complete, since tesk-api stops at startup without a name or a
-        non-blank value. Blank values are left out, as tesk-api does */}}
-        {{- $claim := default dict .Values.auth.claim }}
-        {{- if and (eq (toString .Values.auth.mode) "auth") (eq (toString $claim.enabled) "true") }}
-        {{- $claimName := trim (toString (default "" $claim.name)) }}
-        {{- $claimValues := list }}
-        {{- range (default list $claim.values) }}
-        {{- with trim (toString .) }}
-        {{- $claimValues = append $claimValues . }}
-        {{- end }}
-        {{- end }}
-        {{- if or (not $claimName) (not $claimValues) }}
-        {{- fail "auth.claim.enabled needs auth.claim.name and at least one value in auth.claim.values" }}
-        {{- end }}
-        - name: TESK_API_AUTHORISATION_CLAIM_ENABLED
-          value: "true"
-        - name: TESK_API_AUTHORISATION_CLAIM_NAME
-          value: {{ $claimName | quote }}
-        - name: TESK_API_AUTHORISATION_CLAIM_VALUES
-          value: {{ join "," $claimValues | quote }}
-        {{- end }}
-        {{- /* Tokens of allow-listed clients (e.g., of a gateway with the
-        client credentials grant), which tesk-api checks without the user
-        info: only when on, with mode auth; fails on the removed form of
-        chart 0.4.0 also when off (tesk.tokenClientsEnv) */}}
-        {{- with include "tesk.tokenClientsEnv" . }}
+        {{- /* The access control of tesk-api 2.1.0: the issuers and the
+        decision service, with mode auth only (tesk.authEnv, which fails on
+        what tesk-api wouldn't start with) */}}
+        {{- with $authEnv }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- /* Null leaves tesk-api's default (off). tesk-api stops at
@@ -318,12 +289,38 @@ spec:
         volumeMounts:
         - name: service-info
           mountPath: /etc/tesk/service-info
+        {{- /* The decision service's credential, as a file
+        (tesk.authzCredentialPath), never as a variable */}}
+        {{- if $authzCredentialSecret }}
+        - name: authz-credential
+          mountPath: {{ dir (include "tesk.authzCredentialPath" .) }}
+          readOnly: true
+        {{- end }}
         ports:
         - containerPort: {{ $tesk.port }}
+      {{- /* The decision service tes-authz, on the pod's loopback */}}
+      {{- with $authzSidecar }}
+      {{- . | nindent 6 }}
+      {{- end }}
       volumes:
       - name: service-info
         configMap:
           name: {{ include "tesk.serviceInfoConfigMapName" . | quote }}
+      {{- if $authzCredentialSecret }}
+      - name: authz-credential
+        secret:
+          secretName: {{ $authzCredentialSecret | quote }}
+          items:
+          - key: {{ default "credential" (toString (default "" .Values.authz.decisionService.credentialSecret.key)) | quote }}
+            path: {{ base (include "tesk.authzCredentialPath" .) }}
+      {{- end }}
+      {{- if $authzSidecar }}
+      - name: authz-policy
+        configMap:
+          name: {{ include "tesk.authzPolicyName" . | quote }}
+      - name: authz-no-token
+        emptyDir: {}
+      {{- end }}
       {{- with $tesk.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}

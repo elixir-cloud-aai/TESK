@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
-  "$comment": "Checks the structure of the values (maps where the templates expect maps, scalars where they expect scalars) and rejects unknown keys of the chart's own maps (e.g., typos). Scalars are of any scalar type, as tools may set strings, except for the switches ingress.enabled and transfer.enabled (booleans) and values with ranges. tesk.strategy is closed, as a Kubernetes DeploymentStrategy has two fields only. Open on purpose: the maps with Kubernetes' fields (the security contexts of the API, the taskmasters, the filers and the executors, the probes, the resource lists of the resources, ingress.annotations), as in foca-common, and global and enabled, which Helm and parent charts (condition: tesk.enabled) set. Keys of earlier versions of the chart ($defs/removed) pass here, and fail in the templates with their replacements (see tesk.removedValues in templates/_helpers.tpl)",
+  "$comment": "Checks the structure of the values (maps where the templates expect maps, scalars where they expect scalars) and rejects unknown keys of the chart's own maps (e.g., typos). Scalars are of any scalar type, as tools may set strings, except for the switches ingress.enabled and transfer.enabled (booleans) and values with ranges. tesk.strategy is closed, as a Kubernetes DeploymentStrategy has two fields only. Open on purpose: the maps with Kubernetes' fields (the security contexts of the API, the tes-authz sidecar, the taskmasters, the filers and the executors, the probes, the resource lists of the resources, ingress.annotations), as in foca-common, and global and enabled, which Helm and parent charts (condition: tesk.enabled) set. Keys of earlier versions of the chart ($defs/removed) pass here, and fail in the templates with their replacements (see tesk.removedValues in templates/_helpers.tpl)",
   "type": "object",
   "$defs": {
     "scalar": {
@@ -79,36 +79,40 @@
       },
       "additionalProperties": false
     },
-    "tokenClient": {
+    "secureUrl": {
       "type": [
-        "object",
+        "string",
         "null"
       ],
-      "description": "Settings of a client of auth.tokenClients.clients: audiences, or allowAnyAudience true (not both; the chart fails without one of them)",
-      "additionalProperties": false,
-      "properties": {
-        "audiences": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string",
-            "pattern": "\\S"
-          },
-          "description": "Audiences at which the client's tokens are accepted: the claim aud must be or contain one of them; non-blank"
-        },
-        "allowAnyAudience": {
-          "enum": [
-            true,
-            false,
-            "true",
-            "false",
-            null
-          ],
-          "description": "Whether the client's tokens are accepted for any audience, also tokens meant for other services (so a token leaked from or replayed by another service works); opt-in, for testing and setting up federations only, list audiences in production; only without audiences"
-        }
+      "pattern": "^((?i:https)://[^/?#\\s:@][^/?#\\s]*[^#\\s]*|(?i:http)://((?i:localhost)|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?([/?][^#\\s]*)?)?$",
+      "description": "An https URL, or an http URL to localhost, 127.0.0.1 or [::1] only (as tesk-api accepts), without a fragment; empty or null for none"
+    },
+    "text": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ],
+      "pattern": "\\S",
+      "description": "A non-blank value, compared as text (quote values that YAML reads as numbers or booleans, e.g., \"012345\")"
+    },
+    "texts": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/text"
       }
+    },
+    "boolean": {
+      "enum": [
+        true,
+        false,
+        "true",
+        "false",
+        null
+      ]
     }
   },
   "properties": {
@@ -596,195 +600,138 @@
       "properties": {
         "mode": {
           "$ref": "#/$defs/scalar",
-          "description": "auth requires OIDC access tokens; noauth leaves all endpoints open"
+          "description": "auth requires OIDC access tokens of auth.issuers and a decision service (the tes-authz sidecar, authz.deploy, or authz.decisionService.url); noauth leaves all endpoints open"
         },
-        "userInfoUri": {
+        "issuers": {
           "type": [
-            "string",
+            "array",
             "null"
           ],
-          "pattern": "^(https?://[^/?#\\s]+[^\\s]*)?$",
-          "description": "User info endpoint of the OIDC provider, at which tesk-api validates tokens and reads the groups or the claim (an HTTP(S) URL); empty uses tesk-api's default (ELIXIR AAI)"
-        },
-        "groups": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "description": "Group model of tesk-api (tesk-api docs/access-control.md#configuration); empty values use tesk-api's defaults (ELIXIR AAI)",
-          "additionalProperties": false,
-          "properties": {
-            "claim": {
-              "$ref": "#/$defs/scalar",
-              "description": "Claim of the user info with the group memberships"
-            },
-            "prefix": {
-              "$ref": "#/$defs/scalar",
-              "description": "Text before the group names in the claim"
-            },
-            "suffix": {
-              "$ref": "#/$defs/scalar",
-              "description": "Text after the group names in the claim"
-            },
-            "parentGroup": {
-              "$ref": "#/$defs/scalar",
-              "description": "Parent group of the environment group; only used if envBaseGroup is empty"
-            },
-            "adminSubgroup": {
-              "$ref": "#/$defs/scalar",
-              "description": "Subgroup of the admins, below the environment group and each team group"
+          "description": "The issuers whose JWT access tokens tesk-api accepts (with mode auth only): url, and audiences or serviceClients",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^((?i:https)://[^/?#\\s:@][^/?#\\s]*[^?#\\s]*|(?i:http)://((?i:localhost)|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^?#\\s]*)?)?$",
+                "description": "The issuer, exactly as in the tokens' iss (https, or http to localhost only; no query or fragment); required"
+              },
+              "jwksUri": {
+                "$ref": "#/$defs/secureUrl",
+                "description": "JWKS URI of the issuer; empty uses the one of its discovery document"
+              },
+              "userinfoUri": {
+                "$ref": "#/$defs/secureUrl",
+                "description": "User info endpoint of the issuer, for claims of the decision service that tokens lack; empty uses the one of its discovery document"
+              },
+              "audiences": {
+                "$ref": "#/$defs/texts",
+                "description": "Client IDs of the front ends through which users get tokens for TESK: a user's token needs one of them in its aud; non-blank"
+              },
+              "clientClaim": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Claim with a token's client ID; empty uses tesk-api's default, client_id"
+              },
+              "serviceClients": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "description": "Clients whose own tokens (client credentials grant) are accepted",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "clientId": {
+                      "$ref": "#/$defs/text",
+                      "description": "The client's ID; its tokens need it in the client claim and sub, and in aud unless allowAnyAudience"
+                    },
+                    "allowAnyAudience": {
+                      "$ref": "#/$defs/boolean",
+                      "description": "Whether the client's tokens are accepted whatever their aud, also tokens meant for other services; opt-in, for testing and setting up federations only"
+                    }
+                  }
+                }
+              }
             }
           }
         },
-        "envSubgroup": {
-          "$ref": "#/$defs/scalar",
-          "description": "Environment group below groups.parentGroup; only used if envBaseGroup is empty"
+        "algorithms": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "RS256",
+              "RS384",
+              "RS512",
+              "PS256",
+              "PS384",
+              "PS512",
+              "ES256",
+              "ES384",
+              "ES512"
+            ]
+          },
+          "description": "Accepted signature algorithms of the tokens; empty uses tesk-api's default (RS256, ES256)"
         },
-        "envBaseGroup": {
-          "$ref": "#/$defs/scalar",
-          "description": "Full name of the environment group (without prefix and suffix); replaces groups.parentGroup and envSubgroup"
+        "requireAccessTokenType": {
+          "$ref": "#/$defs/boolean",
+          "description": "Whether the tokens' header must have the type at+jwt (RFC 9068); null uses tesk-api's default (true)"
+        },
+        "clockSkewSeconds": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2147483647,
+          "pattern": "^[0-9]*$",
+          "description": "Leeway for exp, nbf and iat of the tokens, in seconds; null or empty uses tesk-api's default"
+        },
+        "maxTokenAgeSeconds": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 2147483647,
+          "pattern": "^[0-9]*$",
+          "description": "Age of a token (since iat) beyond which it is refused, in seconds; null or empty uses tesk-api's default"
+        },
+        "timeoutSeconds": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 60,
+          "pattern": "^[0-9]*$",
+          "description": "Timeouts of the requests to the issuers, 1 to 60 seconds; null or empty uses tesk-api's default"
+        },
+        "tokenValidator": {
+          "enum": [
+            "",
+            "jwt",
+            null
+          ],
+          "description": "How tesk-api validates tokens: jwt (the only one now); empty uses tesk-api's default (jwt)"
         },
         "serviceInfoPublic": {
           "$ref": "#/$defs/scalar",
           "description": "With mode auth, whether GET /service-info answers without a token"
-        },
-        "legacyUserLabels": {
-          "enum": [
-            true,
-            false,
-            "true",
-            "false",
-            null
-          ],
-          "description": "With mode auth, whether tasks created by tesk-api before 1.2.0 are matched to their creators by their old creator label"
-        },
-        "claim": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "description": "With mode auth: authorisation without groups, by a claim of the user info (tesk-api docs/access-control.md)",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "enum": [
-                true,
-                false,
-                "true",
-                "false",
-                null
-              ],
-              "description": "Whether users with one of the values in the claim are authorised without groups"
-            },
-            "name": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "Name of the claim in the user info, e.g., eduperson_entitlement"
-            },
-            "values": {
-              "type": [
-                "array",
-                "null"
-              ],
-              "items": {
-                "type": "string",
-                "pattern": "^[^,]*[^,\\s][^,]*$"
-              },
-              "description": "Values of the claim, one of which a user needs (compared exactly); non-blank, without commas"
-            }
-          }
-        },
-        "tokenClients": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "description": "With mode auth: access tokens of allow-listed clients, checked by tesk-api without the user info (docs/deployment.md, Tokens of services)",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {
-              "enum": [
-                true,
-                false,
-                "true",
-                "false",
-                null
-              ],
-              "description": "Whether tokens of the listed clients are accepted; needs issuer, clients and mode auth"
-            },
-            "issuer": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "pattern": "^(https://[^/?#\\s]+[^\\s]*)?$",
-              "description": "Issuer of the tokens (an HTTPS URL), compared exactly with the claim iss"
-            },
-            "jwksUri": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "pattern": "^(https://[^/?#\\s]+[^\\s]*)?$",
-              "description": "JWKS URI of the issuer (an HTTPS URL); empty uses the one of the issuer's discovery document"
-            },
-            "audience": {
-              "description": "Removed: of chart 0.4.0; empty or null (its default) passes, any other value fails with a hint to what replaces it (clients as a map with audiences per client)"
-            },
-            "allowAnyAudience": {
-              "enum": [
-                true,
-                false,
-                "true",
-                "false",
-                null
-              ],
-              "description": "Removed: of chart 0.4.0; false or null (its default) passes, true fails with a hint to what replaces it (allowAnyAudience per client)"
-            },
-            "claim": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "Claim of the token with the client ID; empty uses tesk-api's default, client_id"
-            },
-            "clients": {
-              "type": [
-                "object",
-                "array",
-                "null"
-              ],
-              "description": "Clients whose tokens are accepted: client ID (compared exactly, after trimming) to the client's settings; null clients are left out. A list (the form of chart 0.4.0) passes here: empty (its default), it counts as no client, otherwise the chart fails with a hint",
-              "propertyNames": {
-                "pattern": "\\S"
-              },
-              "additionalProperties": {
-                "$ref": "#/$defs/tokenClient"
-              }
-            },
-            "requireAtJwt": {
-              "enum": [
-                true,
-                false,
-                "true",
-                "false",
-                null
-              ],
-              "description": "Whether the token's header must have the type at+jwt (RFC 9068); null leaves tesk-api's default (true)"
-            },
-            "requireClientSubject": {
-              "enum": [
-                true,
-                false,
-                "true",
-                "false",
-                null
-              ],
-              "description": "Whether the token's sub must be the client ID; null leaves tesk-api's default (true)"
-            }
-          }
         },
         "clientId": {
           "$ref": "#/$defs/scalar",
@@ -827,6 +774,27 @@
             }
           }
         },
+        "userInfoUri": {
+          "$ref": "#/$defs/removed"
+        },
+        "groups": {
+          "$ref": "#/$defs/removed"
+        },
+        "envSubgroup": {
+          "$ref": "#/$defs/removed"
+        },
+        "envBaseGroup": {
+          "$ref": "#/$defs/removed"
+        },
+        "legacyUserLabels": {
+          "$ref": "#/$defs/removed"
+        },
+        "claim": {
+          "$ref": "#/$defs/removed"
+        },
+        "tokenClients": {
+          "$ref": "#/$defs/removed"
+        },
         "envBasegroup": {
           "$ref": "#/$defs/removed"
         },
@@ -847,6 +815,219 @@
         }
       },
       "additionalProperties": false
+    },
+    "authz": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Authorisation by a decision service (OpenID AuthZEN, e.g., tes-authz, by default as a sidecar), with auth.mode auth only",
+      "additionalProperties": false,
+      "properties": {
+        "deploy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "tes-authz as a sidecar of the API's pod, with auth.mode auth only; enabled false for an external decision service (decisionService.url)",
+          "properties": {
+            "enabled": {
+              "$ref": "#/$defs/switch",
+              "description": "Whether the chart runs tes-authz as a sidecar"
+            },
+            "image": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "description": "Image of tes-authz",
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "description": "Image repository, without the tag"
+                },
+                "tag": {
+                  "$ref": "#/$defs/scalar",
+                  "description": "Image tag, a release of tes-authz, also with a digest (e.g., 0.1.0@sha256:...)"
+                },
+                "pullPolicy": {
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never",
+                    "",
+                    null
+                  ],
+                  "description": "Pull policy of the sidecar's image; empty leaves Kubernetes' default"
+                }
+              }
+            },
+            "port": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "maximum": 65535,
+              "pattern": "^[1-9][0-9]{0,4}$",
+              "description": "Port of the decision service (its AuthZEN front) on the pod's loopback; not tesk.port or opaPort"
+            },
+            "opaPort": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "minimum": 1,
+              "maximum": 65535,
+              "pattern": "^[1-9][0-9]{0,4}$",
+              "description": "Port of the decision service's OPA on the pod's loopback; not tesk.port or port"
+            },
+            "resources": {
+              "$ref": "#/$defs/resources",
+              "description": "Resources of the sidecar's container"
+            },
+            "securityContext": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Security context of the sidecar's container (fields of a Kubernetes SecurityContext), merged with the defaults; null removes it"
+            }
+          }
+        },
+        "policy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "Policy data of the tes-authz sidecar (authz.deploy): who may create tasks; not used with an external decision service",
+          "properties": {
+            "entitlementClaim": {
+              "$ref": "#/$defs/text",
+              "description": "The claim with the caller's entitlements; with createEntitlements, one of decisionService.claims"
+            },
+            "createEntitlements": {
+              "$ref": "#/$defs/texts",
+              "description": "Entitlements that let a caller create tasks, compared exactly; empty: no user may create tasks (only the service clients)"
+            },
+            "imagePrefixes": {
+              "$ref": "#/$defs/texts",
+              "description": "Prefixes of the executor images that tasks may use; empty allows any image"
+            }
+          }
+        },
+        "decisionService": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "$ref": "#/$defs/secureUrl",
+              "description": "The AuthZEN evaluation endpoint of an external decision service (deploy.enabled false), which requires it; empty with the sidecar; not allowed with noauth"
+            },
+            "timeoutSeconds": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 60,
+              "pattern": "^[0-9]*$",
+              "description": "How long a decision may take, 1 to 60 seconds; null or empty uses tesk-api's default"
+            },
+            "claims": {
+              "$ref": "#/$defs/texts",
+              "description": "Claims of the caller that the decision service gets; non-blank"
+            },
+            "credentialSecret": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "description": "A Secret (not created by the chart) with a bearer credential for the decision service, mounted as a file",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Name of the Secret; empty for no credential"
+                },
+                "key": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[-._a-zA-Z0-9]*$",
+                  "description": "Key of the credential in the Secret"
+                }
+              }
+            }
+          }
+        },
+        "operations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "create",
+              "get",
+              "list",
+              "cancel"
+            ]
+          },
+          "description": "Operations that the decision service decides: create always, and any of get, list, cancel; empty uses tesk-api's default ([create])"
+        },
+        "failure": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "description": "What a failed decision does, per operation: closed (503) or open (the owner rule; not for create)",
+          "properties": {
+            "create": {
+              "enum": [
+                "closed",
+                null
+              ],
+              "description": "Always closed: tesk-api has no rule of its own for who may create tasks"
+            },
+            "get": {
+              "enum": [
+                "closed",
+                "open",
+                null
+              ]
+            },
+            "list": {
+              "enum": [
+                "closed",
+                "open",
+                null
+              ]
+            },
+            "cancel": {
+              "enum": [
+                "closed",
+                "open",
+                null
+              ]
+            }
+          }
+        }
+      }
     },
     "serviceInfo": {
       "type": [

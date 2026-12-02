@@ -39,8 +39,18 @@ from tests.helm import (
     get,
     notes,
     render,
+    sidecar,
 )
 
+# What replaces the values of the group model of tesk-api 2.0.0 and earlier,
+# and the section of the upgrade notes that the error links to
+NO_GROUPS = (
+    "nothing (the group model is gone: a decision service decides who may"
+    " create tasks, authz.decisionService)"
+)
+ACCESS_CONTROL_210 = (
+    "https://tesk.readthedocs.io/en/latest/upgrading/#access-control-of-tesk-api-210"
+)
 # The keys that earlier versions of the chart had, as `--set` options, and
 # what the chart's error names as their replacement
 REMOVED: list[tuple[tuple[str, ...], str]] = [
@@ -99,11 +109,8 @@ REMOVED: list[tuple[tuple[str, ...], str]] = [
         ("--set", "transfer.pvc_name=shared"),
         "transfer.pvc_name: use transfer.pvcName",
     ),
-    (("--set", "auth.env_subgroup=EBI"), "auth.env_subgroup: use auth.envSubgroup"),
-    (
-        ("--set", "auth.env_basegroup=BASE"),
-        "auth.env_basegroup: use auth.envBaseGroup",
-    ),
+    (("--set", "auth.env_subgroup=EBI"), f"auth.env_subgroup: use {NO_GROUPS}"),
+    (("--set", "auth.env_basegroup=BASE"), f"auth.env_basegroup: use {NO_GROUPS}"),
     (
         ("--set", "auth.service_info_public=false"),
         "auth.service_info_public: use auth.serviceInfoPublic",
@@ -129,15 +136,40 @@ REMOVED: list[tuple[tuple[str, ...], str]] = [
         " tesk.securityContext",
     ),
     (("--set", "transfer.active=true"), "transfer.active: use transfer.enabled"),
-    (
-        ("--set", "auth.envBasegroup=BASE"),
-        "auth.envBasegroup: use auth.envBaseGroup",
-    ),
+    (("--set", "auth.envBasegroup=BASE"), f"auth.envBasegroup: use {NO_GROUPS}"),
     (("--set", "ftp.hostip=10.0.0.1"), "ftp.hostip: use ftp.hostIp"),
     (("--set", "ingress.rules=false"), "ingress.rules: use ingress.enabled"),
     (
         ("--set", "ingress.ingressClassName=nginx"),
         "ingress.ingressClassName: use ingress.className",
+    ),
+    # The values of tesk-api 2.0.0's access control (chart 0.4.0, and
+    # `auth.tokenClients` of `dev` after it), which tesk-api 2.1.0 refuses
+    (
+        ("--set", "auth.userInfoUri=https://login.example.org/oidc/userinfo"),
+        "auth.userInfoUri: use auth.issuers (tesk-api checks tokens against the"
+        " issuers' keys; auth.issuers[].userinfoUri only serves claims for the"
+        f" decision service) (see {ACCESS_CONTROL_210})",
+    ),
+    (
+        ("--set-json", 'auth.groups={"prefix": "urn:"}'),
+        f"auth.groups: use {NO_GROUPS} (see {ACCESS_CONTROL_210})",
+    ),
+    (("--set", "auth.envSubgroup=CSC"), f"auth.envSubgroup: use {NO_GROUPS}"),
+    (("--set", "auth.envBaseGroup=ECP_CLN"), f"auth.envBaseGroup: use {NO_GROUPS}"),
+    (
+        ("--set", "auth.legacyUserLabels=true"),
+        "auth.legacyUserLabels: use nothing (every caller has only the tasks it"
+        " created; tasks from before tesk-api 2.1.0 belong to nobody)",
+    ),
+    (
+        ("--set-json", 'auth.claim={"enabled": true}'),
+        "auth.claim: use authz.decisionService.claims and the policy of the"
+        " decision service",
+    ),
+    (
+        ("--set-json", 'auth.tokenClients={"enabled": true}'),
+        "auth.tokenClients: use auth.issuers[].serviceClients",
     ),
 ]
 
@@ -254,25 +286,9 @@ def test_base_path(args: tuple[str, ...], expected: str | None) -> None:
     assert env(render(*args)).get("OPENAPI_TASKEXECUTIONSERVICE_BASE_PATH") == expected
 
 
-def test_auth_groups() -> None:
-    """The groups that authorise users are passed on."""
-    manifests = render(
-        "--set", "auth.envSubgroup=EBI", "--set", "auth.envBaseGroup=BASE"
-    )
-    variables = env(manifests)
-    assert variables["TESK_API_AUTHORISATION_ENV_SUBGROUP"] == "EBI"
-    assert variables["TESK_API_AUTHORISATION_BASE_GROUP"] == "BASE"
-
-
-# The settings of the OIDC provider and the group model, by value under
+# The endpoints and scopes of the Swagger UI's provider, by value under
 # `auth`, and the variable of tesk-api that each sets
 PROVIDER = {
-    "userInfoUri": "SECURITY_OAUTH2_RESOURCE_USER_INFO_URI",
-    "groups.claim": "TESK_API_AUTHORISATION_GROUPS_CLAIM",
-    "groups.prefix": "TESK_API_AUTHORISATION_GROUP_PREFIX",
-    "groups.suffix": "TESK_API_AUTHORISATION_GROUP_SUFFIX",
-    "groups.parentGroup": "TESK_API_AUTHORISATION_PARENT_GROUP",
-    "groups.adminSubgroup": "TESK_API_AUTHORISATION_ADMIN_SUBGROUP",
     "swaggerOauth.authorizationEndpoint": (
         "TESK_API_SWAGGER_OAUTH_AUTHORIZATION_ENDPOINT"
     ),
@@ -281,39 +297,149 @@ PROVIDER = {
 }
 # Valid values of each
 PROVIDER_VALUES = {
-    "userInfoUri": "https://login.example.org/oidc/userinfo",
-    "groups.claim": "entitlements",
-    "groups.prefix": "urn:geant:example.org:group:",
-    "groups.suffix": "#aai.example.org",
-    "groups.parentGroup": "vo:tesk",
-    "groups.adminSubgroup": "MANAGERS",
     "swaggerOauth.authorizationEndpoint": "https://login.example.org/oidc/authorize",
     "swaggerOauth.tokenEndpoint": "https://login.example.org/oidc/token",
     "swaggerOauth.scopes": "openid:Standard openid,entitlements:Groups",
 }
+ISSUER = "https://login.example.org/oidc/"
+DECISION_SERVICE = "https://authz.example.org/access/v1/evaluation"
+# tesk-api 2.1.0, the first release with issuers and a decision service,
+# which mode auth needs (until it is the chart's `appVersion`)
+API_2_1 = ("--set", "tesk.image.tag=2.1.0")
+# Mode auth with the tes-authz sidecar (the default): tesk-api 2.1.0 and an
+# issuer with an audience
+AUTH_SIDECAR = (
+    "--set",
+    "auth.mode=auth",
+    *API_2_1,
+    "--set-json",
+    f'auth.issuers=[{{"url": "{ISSUER}", "audiences": ["tesk-portal"]}}]',
+)
+# Mode auth with an external decision service: as `AUTH_SIDECAR`, without
+# the sidecar and with the decision service's URL. Most tests of the access
+# control's variables use it, as they set the URL
+AUTH = (
+    *AUTH_SIDECAR,
+    "--set",
+    "authz.deploy.enabled=false",
+    "--set",
+    f"authz.decisionService.url={DECISION_SERVICE}",
+)
+# The prefixes of the variables of the access control of tesk-api 2.1.0
+ACCESS_CONTROL = ("TESK_API_AUTH_", "TESK_API_AUTHZ_")
+# The prefixes of the variables of tesk-api 2.0.0 that 2.1.0 refuses
+# (`TESK_API_AUTHORISATION_*`) or ignores (the user info endpoint)
+OLD_ACCESS_CONTROL = ("TESK_API_AUTHORISATION_", "SECURITY_OAUTH2_")
+
+
+def access_control(variables: dict[str, Any]) -> dict[str, Any]:
+    """Get the variables of the access control of tesk-api 2.1.0.
+
+    Args:
+        variables: The variables of the API's container.
+
+    Returns:
+        Those of `ACCESS_CONTROL`, by name.
+    """
+    return {
+        name: value
+        for name, value in variables.items()
+        if name.startswith(ACCESS_CONTROL)
+    }
+
+
+# `AUTH` as values
+AUTH_VALUES: dict[str, Any] = {
+    "tesk": {"image": {"tag": "2.1.0"}},
+    "auth": {
+        "mode": "auth",
+        "issuers": [{"url": ISSUER, "audiences": ["tesk-portal"]}],
+    },
+    "authz": {
+        "deploy": {"enabled": False},
+        "decisionService": {"url": DECISION_SERVICE},
+    },
+}
+
+
+def merge(base: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    """Merge values into others, as Helm merges values files.
+
+    Args:
+        base: The values below.
+        values: The values on top: maps are merged, anything else (also
+            lists and null) replaces the value below.
+
+    Returns:
+        A new map with the merged values.
+    """
+    merged = dict(base)
+    for key, value in values.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def auth_values_file(tmp_path: Path, values: dict[str, Any]) -> str:
+    """Write a values file with mode auth (`AUTH_VALUES`) and more values.
+
+    A values file rather than `--set` options, as those would replace the
+    lists (e.g., `auth.issuers`) of a values file.
+
+    Args:
+        tmp_path: A directory for the values file.
+        values: The values on top of `AUTH_VALUES` (`merge`).
+
+    Returns:
+        The path of the file.
+    """
+    path = tmp_path / "auth-values.yaml"
+    path.write_text(yaml.safe_dump(merge(AUTH_VALUES, values)))
+    return str(path)
+
+
+def render_values(tmp_path: Path, values: dict[str, Any], *args: str) -> list[Manifest]:
+    """Render the chart with a values file.
+
+    Args:
+        tmp_path: A directory for the values file.
+        values: The values.
+        args: Further `helm template` arguments.
+
+    Returns:
+        The rendered objects.
+    """
+    path = tmp_path / "values.yaml"
+    path.write_text(yaml.safe_dump(values))
+    return render("--values", str(path), *args)
+
+
+def render_auth(tmp_path: Path, values: dict[str, Any], *args: str) -> list[Manifest]:
+    """Render the chart with mode auth and more values (`auth_values_file`).
+
+    Args:
+        tmp_path: A directory for the values file.
+        values: The values on top of `AUTH_VALUES`.
+        args: Further `helm template` arguments.
+
+    Returns:
+        The rendered objects.
+    """
+    return render_values(tmp_path, merge(AUTH_VALUES, values), *args)
 
 
 def test_auth_provider_defaults() -> None:
-    """By default, the chart leaves tesk-api's provider and group settings.
+    """By default, the chart leaves tesk-api's settings of the Swagger UI.
 
-    tesk-api's defaults (of ELIXIR AAI) apply then, also for the scopes of
-    the Swagger UI, which follow the groups claim.
+    tesk-api's defaults (of ELIXIR AAI) apply then.
     """
     assert PROVIDER.keys() == PROVIDER_VALUES.keys()
-    for mode in ("noauth", "auth"):
-        variables = env(render("--set", f"auth.mode={mode}"))
+    for args in (("--set", "auth.mode=noauth"), AUTH):
+        variables = env(render(*args))
         for variable in PROVIDER.values():
             assert variable not in variables
-        assert "TESK_API_SWAGGER-OAUTH_SCOPES" not in variables
-        assert "TESK_API_AUTHORISATION_DELIMITER" not in variables
-        assert (
-            variables["TESK_API_AUTHORISATION_ENV_SUBGROUP"]
-            == VALUES["auth"]["envSubgroup"]
-        )
-        assert (
-            variables["TESK_API_AUTHORISATION_BASE_GROUP"]
-            == VALUES["auth"]["envBaseGroup"]
-        )
     for key in PROVIDER:
         *maps, name = key.split(".")
         node = VALUES["auth"]
@@ -322,42 +448,38 @@ def test_auth_provider_defaults() -> None:
         assert node[name] == "", key
 
 
-@pytest.mark.parametrize("mode", ["noauth", "auth"])
+@pytest.mark.parametrize("mode", [("--set", "auth.mode=noauth"), AUTH])
 @pytest.mark.parametrize("key", list(PROVIDER))
-def test_auth_provider(key: str, mode: str) -> None:
-    """Each provider or group setting is passed on as it is, when set.
+def test_auth_provider(key: str, mode: tuple[str, ...]) -> None:
+    """Each setting of the Swagger UI is passed on as it is, when set.
 
     Args:
         key: The value under `auth`.
-        mode: `auth.mode`.
+        mode: `helm template` arguments of `auth.mode`.
     """
     value = PROVIDER_VALUES[key]
     # `--set` separates values by commas
     escaped = value.replace(",", "\\,")
-    variables = env(
-        render("--set", f"auth.mode={mode}", "--set-string", f"auth.{key}={escaped}")
-    )
+    variables = env(render(*mode, "--set-string", f"auth.{key}={escaped}"))
     assert variables[PROVIDER[key]] == value
     others = set(PROVIDER.values()) - {PROVIDER[key]}
     assert not others & set(variables)
 
 
 def test_auth_provider_all(tmp_path: Path) -> None:
-    """All provider and group settings together, from a values file.
+    """All settings of the Swagger UI together, from a values file.
 
     Args:
         tmp_path: A directory for the values file.
     """
-    values: dict[str, Any] = {"auth": {"mode": "auth"}}
+    values: dict[str, Any] = {"auth": {}}
     for key, value in PROVIDER_VALUES.items():
         *maps, name = key.split(".")
         node = values["auth"]
         for part in maps:
             node = node.setdefault(part, {})
         node[name] = value
-    path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump(values))
-    variables = env(render("--values", str(path)))
+    variables = env(render_values(tmp_path, values))
     for key, variable in PROVIDER.items():
         assert variables[variable] == PROVIDER_VALUES[key]
 
@@ -365,9 +487,6 @@ def test_auth_provider_all(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        ("--set", "auth.userInfoUri=null"),
-        ("--set", "auth.groups=null"),
-        ("--set", "auth.groups.prefix=null"),
         ("--set", "auth.swaggerOauth=null"),
         ("--set", "auth.swaggerOauth.scopes=null"),
     ],
@@ -384,166 +503,10 @@ def test_auth_provider_null(args: tuple[str, ...]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("args", "variable", "expected"),
-    [
-        (
-            ("--set", "auth.groups.adminSubgroup=0"),
-            "TESK_API_AUTHORISATION_ADMIN_SUBGROUP",
-            "0",
-        ),
-        (
-            ("--set", "auth.groups.parentGroup=false"),
-            "TESK_API_AUTHORISATION_PARENT_GROUP",
-            "false",
-        ),
-        (
-            ("--set", "auth.groups.suffix=123"),
-            "TESK_API_AUTHORISATION_GROUP_SUFFIX",
-            "123",
-        ),
-        (("--set", "auth.envSubgroup=0"), "TESK_API_AUTHORISATION_ENV_SUBGROUP", "0"),
-    ],
-)
-def test_auth_provider_scalars(
-    args: tuple[str, ...], variable: str, expected: str
-) -> None:
-    """Group settings that `--set` reads as numbers or booleans keep their text.
-
-    Args:
-        args: More `helm template` arguments.
-        variable: The variable of tesk-api.
-        expected: Its value.
-    """
-    manifests = render(*args)
-    assert env(manifests)[variable] == expected
-    # Rendered as strings, as Kubernetes requires
-    for var in container(manifests)["env"]:
-        if "value" in var:
-            assert isinstance(var["value"], str), var
-
-
-def test_auth_provider_numbers_values_file(tmp_path: Path) -> None:
-    """Whole numbers from a values file aren't rendered in scientific notation.
-
-    Helm reads numbers in values files as floats.
-
-    Args:
-        tmp_path: A directory for the values file.
-    """
-    path = tmp_path / "values.yaml"
-    path.write_text("auth:\n  envSubgroup: 12345678\n  groups:\n    adminSubgroup: 0\n")
-    variables = env(render("--values", str(path)))
-    assert variables["TESK_API_AUTHORISATION_ENV_SUBGROUP"] == "12345678"
-    assert variables["TESK_API_AUTHORISATION_ADMIN_SUBGROUP"] == "0"
-
-
-def test_auth_provider_number_too_large(tmp_path: Path) -> None:
-    """A whole number too large to be exact fails, instead of changing.
-
-    Args:
-        tmp_path: A directory for the values file.
-    """
-    path = tmp_path / "values.yaml"
-    path.write_text("auth:\n  envSubgroup: 12345678901234567890\n")
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render("--values", str(path))
-    assert "provider or group value under auth" in error.value.stderr
-    assert "too large" in error.value.stderr
-
-
-@pytest.mark.parametrize(
-    ("key", "variable"),
-    [
-        ("envSubgroup", "TESK_API_AUTHORISATION_ENV_SUBGROUP"),
-        ("envBaseGroup", "TESK_API_AUTHORISATION_BASE_GROUP"),
-    ],
-)
-@pytest.mark.parametrize("value", ["", "null"])
-def test_auth_groups_unset(key: str, variable: str, value: str) -> None:
-    """An empty or null environment group leaves tesk-api's default.
-
-    So that `auth.groups.parentGroup` and `auth.envSubgroup` make up the
-    environment group without `auth.envBaseGroup`, which replaces both.
-
-    Args:
-        key: The value under `auth`.
-        variable: The variable of tesk-api.
-        value: The empty value, as a `--set` value.
-    """
-    assert variable not in env(render("--set", f"auth.{key}={value}"))
-
-
-def test_auth_parent_group() -> None:
-    """Without `auth.envBaseGroup`, the parent group and subgroup are passed on."""
-    variables = env(
-        render(
-            "--set",
-            "auth.envBaseGroup=",
-            "--set",
-            "auth.groups.parentGroup=vo:tesk",
-            "--set",
-            "auth.envSubgroup=prod",
-        )
-    )
-    assert variables["TESK_API_AUTHORISATION_PARENT_GROUP"] == "vo:tesk"
-    assert variables["TESK_API_AUTHORISATION_ENV_SUBGROUP"] == "prod"
-    assert "TESK_API_AUTHORISATION_BASE_GROUP" not in variables
-
-
-@pytest.mark.parametrize(
-    ("args", "warned"),
-    [
-        (("--set", "auth.groups.parentGroup=vo:tesk"), True),
-        (("--set", "auth.envBaseGroup=", "--set", "auth.groups.parentGroup=v"), False),
-        (("--set", "auth.groups=null"), False),
-        ((), False),
-    ],
-)
-def test_notes_parent_group(
-    tmp_path: Path, args: tuple[str, ...], warned: bool
-) -> None:
-    """The notes warn if `auth.envBaseGroup` overrides the parent group.
-
-    Args:
-        tmp_path: A directory for a copy of the chart.
-        args: More `helm template` arguments.
-        warned: Whether the notes warn.
-    """
-    text = notes(*args, tmp_path=tmp_path)
-    assert ("WARNING: auth.groups.parentGroup is set" in text) == warned
-
-
-@pytest.mark.parametrize(
-    ("value", "warned"),
-    [
-        ("http://keycloak.auth.svc/realms/tes/protocol/openid-connect/userinfo", True),
-        ("https://login.example.org/userinfo", False),
-        ("", False),
-        ("null", False),
-    ],
-)
-def test_notes_user_info_http(tmp_path: Path, value: str, warned: bool) -> None:
-    """The notes warn if tokens go to the user info endpoint unencrypted.
-
-    Args:
-        tmp_path: A directory for a copy of the chart.
-        value: `auth.userInfoUri`, as a `--set` value.
-        warned: Whether the notes warn.
-    """
-    text = notes("--set", f"auth.userInfoUri={value}", tmp_path=tmp_path)
-    assert ("WARNING: auth.userInfoUri is an http:// URL" in text) == warned
-
-
-@pytest.mark.parametrize(
     "args",
     [
-        ("--set", "auth.userInfoUri=login.example.org/oidc/userinfo"),
-        ("--set", "auth.userInfoUri=ftp://login.example.org/userinfo"),
         ("--set", "auth.swaggerOauth.authorizationEndpoint=/oidc/authorize"),
         ("--set", "auth.swaggerOauth.tokenEndpoint=https://"),
-        ("--set-json", "auth.userInfoUri=[]"),
-        ("--set-json", "auth.groups=[]"),
-        ("--set-json", "auth.groups.prefix={}"),
         ("--set-json", "auth.swaggerOauth=true"),
         ("--set-json", 'auth.swaggerOauth.scopes=["openid"]'),
     ],
@@ -559,6 +522,1430 @@ def test_auth_provider_invalid(args: tuple[str, ...]) -> None:
     assert "values don't meet the specifications of the schema" in error.value.stderr
 
 
+def test_auth_defaults() -> None:
+    """By default (mode noauth), no variable of the access control is set.
+
+    Neither of tesk-api 2.1.0, which refuses the decision service's settings
+    with noauth, nor of 2.0.0 (the group model), which 2.1.0 refuses in any
+    mode. The decision service gets the claim `eduperson_entitlement` by
+    default (TESK#345), which matters with mode auth only.
+    """
+    manifests = render()
+    variables = env(manifests)
+    assert variables["SPRING_PROFILES_ACTIVE"] == "noauth"
+    assert not [name for name in variables if name.startswith(ACCESS_CONTROL)]
+    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert VALUES["auth"]["issuers"] == []
+    assert VALUES["authz"]["decisionService"]["url"] == ""
+    assert VALUES["authz"]["decisionService"]["claims"] == ["eduperson_entitlement"]
+    mounts = container(manifests)["volumeMounts"]
+    assert [mount["name"] for mount in mounts] == ["service-info"]
+
+
+def test_auth_minimal() -> None:
+    """With mode auth, an issuer with an audience and a decision service."""
+    variables = env(render(*AUTH))
+    assert variables["SPRING_PROFILES_ACTIVE"] == "auth"
+    assert access_control(variables) == {
+        "TESK_API_AUTH_ISSUERS_0_URL": ISSUER,
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "tesk-portal",
+        "TESK_API_AUTHZ_DECISIONSERVICE_URL": DECISION_SERVICE,
+        "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
+    }
+    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+
+
+# Every value of the access control, each different from tesk-api's
+# default, and the variables that they set
+AUTH_ALL: dict[str, Any] = {
+    "tesk": {"image": {"tag": "2.1.0"}},
+    "auth": {
+        "mode": "auth",
+        "issuers": [
+            {
+                "url": "https://login.aai.lifescience-ri.eu/oidc/",
+                "jwksUri": "https://login.aai.lifescience-ri.eu/oidc/jwk",
+                "userinfoUri": "https://login.aai.lifescience-ri.eu/oidc/userinfo",
+                "clientClaim": "azp",
+                "audiences": ["my-portal", "my-swagger-ui"],
+                "serviceClients": [
+                    {"clientId": "my-gateway"},
+                    {"clientId": "my-smoke-tests", "allowAnyAudience": True},
+                    {"clientId": "other", "allowAnyAudience": False},
+                ],
+            },
+            {
+                "url": "http://localhost:8180/realms/tes",
+                "serviceClients": [{"clientId": "local-gateway"}],
+            },
+        ],
+        "algorithms": ["RS256", "PS256", "ES384"],
+        "requireAccessTokenType": False,
+        "clockSkewSeconds": 30,
+        "maxTokenAgeSeconds": 3600,
+        "timeoutSeconds": 5,
+        "tokenValidator": "jwt",
+    },
+    "authz": {
+        "deploy": {"enabled": False},
+        "decisionService": {
+            "url": "http://127.0.0.1:8181/access/v1/evaluation",
+            "timeoutSeconds": 3,
+            "claims": ["eduperson_entitlement", "groups"],
+            "credentialSecret": {"name": "tes-authz-credential"},
+        },
+        "operations": ["create", "get"],
+        "failure": {"get": "open", "list": "closed"},
+    },
+}
+AUTH_ALL_VARIABLES = {
+    "TESK_API_AUTH_ISSUERS_0_URL": "https://login.aai.lifescience-ri.eu/oidc/",
+    "TESK_API_AUTH_ISSUERS_0_JWKSURI": "https://login.aai.lifescience-ri.eu/oidc/jwk",
+    "TESK_API_AUTH_ISSUERS_0_USERINFOURI": (
+        "https://login.aai.lifescience-ri.eu/oidc/userinfo"
+    ),
+    "TESK_API_AUTH_ISSUERS_0_CLIENTCLAIM": "azp",
+    "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "my-portal",
+    "TESK_API_AUTH_ISSUERS_0_AUDIENCES_1": "my-swagger-ui",
+    "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID": "my-gateway",
+    "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_1_CLIENTID": "my-smoke-tests",
+    "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_1_ALLOWANYAUDIENCE": "true",
+    "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_2_CLIENTID": "other",
+    "TESK_API_AUTH_ISSUERS_1_URL": "http://localhost:8180/realms/tes",
+    "TESK_API_AUTH_ISSUERS_1_SERVICECLIENTS_0_CLIENTID": "local-gateway",
+    "TESK_API_AUTH_ALGORITHMS_0": "RS256",
+    "TESK_API_AUTH_ALGORITHMS_1": "PS256",
+    "TESK_API_AUTH_ALGORITHMS_2": "ES384",
+    "TESK_API_AUTH_REQUIRE_ACCESS_TOKEN_TYPE": "false",
+    "TESK_API_AUTH_CLOCK_SKEW_SECONDS": "30",
+    "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS": "3600",
+    "TESK_API_AUTH_TIMEOUT_SECONDS": "5",
+    "TESK_API_AUTH_TOKEN_VALIDATOR": "jwt",
+    "TESK_API_AUTHZ_DECISIONSERVICE_URL": "http://127.0.0.1:8181/access/v1/evaluation",
+    "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT": "3",
+    "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
+    "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_1": "groups",
+    "TESK_API_AUTHZ_DECISIONSERVICE_CREDENTIALFILE": "/etc/tesk/authz/credential",
+    "TESK_API_AUTHZ_OPERATIONS_0": "create",
+    "TESK_API_AUTHZ_OPERATIONS_1": "get",
+    "TESK_API_AUTHZ_FAILURE_GET": "open",
+    "TESK_API_AUTHZ_FAILURE_LIST": "closed",
+}
+
+
+def test_auth_all(tmp_path: Path) -> None:
+    """Every value of the access control, from a values file.
+
+    The same values started tesk-api `dev` (2.1.0) in a container (see the
+    pull request of TESK#344), which checks them at startup.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    manifests = render_values(tmp_path, AUTH_ALL)
+    variables = env(manifests)
+    assert access_control(variables) == AUTH_ALL_VARIABLES
+    # Rendered as strings, as Kubernetes requires
+    for var in container(manifests)["env"]:
+        if "value" in var:
+            assert isinstance(var["value"], str), var
+    assert {
+        "name": "authz-credential",
+        "mountPath": "/etc/tesk/authz",
+        "readOnly": True,
+    } in container(manifests)["volumeMounts"]
+    volumes = deployment(manifests)["spec"]["template"]["spec"]["volumes"]
+    assert {
+        "name": "authz-credential",
+        "secret": {
+            "secretName": "tes-authz-credential",
+            "items": [{"key": "credential", "path": "credential"}],
+        },
+    } in volumes
+
+
+@pytest.mark.parametrize(
+    ("secret", "key"),
+    [
+        ({"name": "authz", "key": "token"}, "token"),
+        ({"name": " authz ", "key": None}, "credential"),
+        ({"name": "authz", "key": ""}, "credential"),
+    ],
+)
+def test_authz_credential(secret: dict[str, Any], key: str, tmp_path: Path) -> None:
+    """The decision service's credential is mounted from the Secret's key.
+
+    Never passed as a variable: tesk-api reads it from the file.
+
+    Args:
+        secret: `authz.decisionService.credentialSecret`.
+        key: The key of the Secret that is mounted.
+        tmp_path: A directory for the values file.
+    """
+    values = {"authz": {"decisionService": {"credentialSecret": secret}}}
+    manifests = render_auth(tmp_path, values)
+    variables = env(manifests)
+    path = variables["TESK_API_AUTHZ_DECISIONSERVICE_CREDENTIALFILE"]
+    assert path == "/etc/tesk/authz/credential"
+    volumes = deployment(manifests)["spec"]["template"]["spec"]["volumes"]
+    volume = next(v for v in volumes if v["name"] == "authz-credential")
+    assert volume["secret"] == {
+        "secretName": "authz",
+        "items": [{"key": key, "path": "credential"}],
+    }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("--set", "authz.decisionService.credentialSecret.name="),
+        ("--set", "authz.decisionService.credentialSecret=null"),
+    ],
+)
+def test_authz_credential_none(args: tuple[str, ...]) -> None:
+    """Without a Secret, no credential, neither mounted nor as a file name.
+
+    Args:
+        args: More `helm template` arguments.
+    """
+    manifests = render(*AUTH, *args)
+    assert "TESK_API_AUTHZ_DECISIONSERVICE_CREDENTIALFILE" not in env(manifests)
+    names = [m["name"] for m in container(manifests)["volumeMounts"]]
+    assert "authz-credential" not in names
+
+
+def test_authz_credential_noauth() -> None:
+    """With mode noauth, the credential isn't mounted."""
+    manifests = render("--set", "authz.decisionService.credentialSecret.name=authz")
+    names = [m["name"] for m in container(manifests)["volumeMounts"]]
+    assert names == ["service-info"]
+    assert not access_control(env(manifests))
+
+
+# The tes-authz sidecar's URL, policy data and container with the defaults:
+# the image is tes-authz 0.1.0, pinned by the digest of its image index
+# (verified with cosign and `gh attestation verify` as in tes-authz's
+# docs/image.md: signed by its release workflow at refs/tags/v0.1.0)
+SIDECAR_TAG = (
+    "0.1.0@sha256:ca01827d9861c9025d381cebc71fdcb105ee876502b1e1a4aaceb365e148fef0"
+)
+SIDECAR_URL = "http://127.0.0.1:8090/access/v1/evaluation"
+SIDECAR_HEALTH = (
+    "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}/health',"
+    " timeout=2) for p in (8090, 8181)]"
+)
+
+
+def policy_data(manifests: list[Manifest]) -> Any:
+    """Get the policy data of the tes-authz sidecar.
+
+    Args:
+        manifests: The rendered objects.
+
+    Returns:
+        The data, parsed from the ConfigMap's `data.json`.
+    """
+    configmap = get(manifests, "ConfigMap", "tesk-authz-policy")
+    return json.loads(configmap["data"]["data.json"])
+
+
+def test_authz_sidecar_defaults() -> None:
+    """With mode auth, tes-authz runs as a sidecar of the API by default.
+
+    tesk-api gets the sidecar's loopback URL; the sidecar listens on the
+    loopback only, with its policy data from a ConfigMap, restricted
+    security context, resources with limits and probes from inside the
+    container (TESK#345).
+    """
+    assert VALUES["authz"]["deploy"]["enabled"] is True
+    assert VALUES["authz"]["deploy"]["image"] == {
+        "repository": "docker.io/elixircloud/tes-authz",
+        "tag": SIDECAR_TAG,
+        "pullPolicy": "",
+    }
+    assert VALUES["authz"]["policy"] == {
+        "entitlementClaim": "eduperson_entitlement",
+        "createEntitlements": [],
+        "imagePrefixes": [],
+    }
+    manifests = render(*AUTH_SIDECAR)
+    assert access_control(env(manifests)) == {
+        "TESK_API_AUTH_ISSUERS_0_URL": ISSUER,
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "tesk-portal",
+        "TESK_API_AUTHZ_DECISIONSERVICE_URL": SIDECAR_URL,
+        "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
+    }
+    probe = {"exec": {"command": ["python", "-c", SIDECAR_HEALTH]}, "timeoutSeconds": 5}
+    assert sidecar(manifests) == {
+        "name": "tes-authz",
+        "image": f"docker.io/elixircloud/tes-authz:{SIDECAR_TAG}",
+        "env": [
+            {"name": "TES_AUTHZ_HOST", "value": "127.0.0.1"},
+            {"name": "TES_AUTHZ_PORT", "value": "8090"},
+            {"name": "TES_AUTHZ_OPA_PORT", "value": "8181"},
+            {"name": "SHIM_BASE_URL", "value": "http://127.0.0.1:8090"},
+        ],
+        "resources": {
+            "limits": {"cpu": "500m", "memory": "384Mi"},
+            "requests": {"cpu": "100m", "memory": "128Mi"},
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "startupProbe": {**probe, "periodSeconds": 2, "failureThreshold": 30},
+        "livenessProbe": {**probe, "periodSeconds": 20, "failureThreshold": 3},
+        "volumeMounts": [
+            {"name": "authz-policy", "mountPath": "/etc/tes-authz", "readOnly": True},
+            {
+                "name": "authz-no-token",
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "readOnly": True,
+            },
+        ],
+    }
+    pod = deployment(manifests)["spec"]["template"]
+    assert {
+        "name": "authz-policy",
+        "configMap": {"name": "tesk-authz-policy"},
+    } in pod["spec"]["volumes"]
+    assert {"name": "authz-no-token", "emptyDir": {}} in pod["spec"]["volumes"]
+    configmap = get(manifests, "ConfigMap", "tesk-authz-policy")
+    # Of the data as the template renders it, without the newline at the
+    # end of the YAML block
+    data = configmap["data"]["data.json"].removesuffix("\n")
+    checksum = hashlib.sha256(data.encode()).hexdigest()
+    assert pod["metadata"]["annotations"]["checksum/authz-policy"] == checksum
+    assert policy_data(manifests) == {
+        "entitlement_claim": "eduperson_entitlement",
+        "members": {"values": [], "prefixes": []},
+        "service_clients": [],
+        "image_prefixes": [],
+        "services": ["uk.ac.ebi.tsc.tesk"],
+    }
+
+
+@pytest.mark.parametrize("args", [(), ("--set", "auth.mode=noauth"), AUTH])
+def test_authz_no_sidecar(args: tuple[str, ...]) -> None:
+    """Without mode auth, or with an external decision service, no sidecar.
+
+    Neither the container nor its policy data; with an external one,
+    tesk-api gets its URL (which the chart requires then, see
+    `test_auth_incomplete`).
+
+    Args:
+        args: `helm template` arguments.
+    """
+    manifests = render(*args)
+    assert sidecar(manifests) is None
+    assert find(manifests, "ConfigMap", "tesk-authz-policy") is None
+    pod = deployment(manifests)["spec"]["template"]
+    assert "checksum/authz-policy" not in pod["metadata"].get("annotations", {})
+    assert "authz-policy" not in [v["name"] for v in pod["spec"]["volumes"]]
+    url = env(manifests).get("TESK_API_AUTHZ_DECISIONSERVICE_URL")
+    assert url == (DECISION_SERVICE if args == AUTH else None)
+
+
+def test_authz_policy_data(tmp_path: Path) -> None:
+    """The policy data come from `authz.policy`, the issuers and the service info.
+
+    Entitlements are exact values (no prefixes); every service client of
+    every issuer is listed with its issuer (tes-authz#36 format), trimmed
+    as tesk-api trims them, also those that accept any audience; the
+    service is the service info's ID, which tesk-api sends as `service_id`.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = {
+        "auth": {
+            "issuers": [
+                {
+                    "url": "https://login.aai.lifescience-ri.eu/oidc/",
+                    "audiences": ["my-portal"],
+                    "serviceClients": [
+                        {"clientId": " my-gateway "},
+                        {"clientId": 12345, "allowAnyAudience": True},
+                    ],
+                },
+                {"url": ISSUER, "audiences": ["other-portal"]},
+                {
+                    "url": "http://localhost:8180/realms/tes",
+                    "serviceClients": [{"clientId": "local-gateway"}],
+                },
+            ],
+        },
+        "authz": {
+            "deploy": {"enabled": True},
+            "decisionService": {"url": "", "claims": ["groups", "entitlements"]},
+            "policy": {
+                "entitlementClaim": "entitlements",
+                "createEntitlements": [
+                    "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu",
+                    " urn:other ",
+                ],
+                "imagePrefixes": ["docker.io/library/", "ghcr.io/my-org/"],
+            },
+        },
+        "serviceInfo": {"id": "org.example.tes"},
+    }
+    manifests = render_auth(tmp_path, values)
+    assert policy_data(manifests) == {
+        "entitlement_claim": "entitlements",
+        "members": {
+            "values": [
+                "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu",
+                "urn:other",
+            ],
+            "prefixes": [],
+        },
+        "service_clients": [
+            {
+                "iss": "https://login.aai.lifescience-ri.eu/oidc/",
+                "client_id": "my-gateway",
+            },
+            {"iss": "https://login.aai.lifescience-ri.eu/oidc/", "client_id": "12345"},
+            {"iss": "http://localhost:8180/realms/tes", "client_id": "local-gateway"},
+        ],
+        "image_prefixes": ["docker.io/library/", "ghcr.io/my-org/"],
+        "services": ["org.example.tes"],
+    }
+    variables = env(manifests)
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == SIDECAR_URL
+    assert variables["TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID"] == (
+        "my-gateway"
+    )
+
+
+def test_authz_policy_reference_format() -> None:
+    """The policy data have the keys of tes-authz's reference policy data.
+
+    The same keys as `service/reference-policy.json` of tes-authz 0.1.0
+    (copied here), so that its policy reads them.
+    """
+    reference: dict[str, Any] = {
+        "entitlement_claim": "eduperson_entitlement",
+        "members": {
+            "values": [
+                "urn:geant:lifescience-ri.eu:group:example-vo#login.aai.lifescience-ri.eu"
+            ],
+            "prefixes": ["urn:geant:lifescience-ri.eu:group:example-vo:"],
+        },
+        "service_clients": [
+            {"iss": "https://login.example.org/oidc/", "client_id": "example-client"}
+        ],
+        "image_prefixes": ["docker.io/library/", "ghcr.io/elixir-cloud-aai/"],
+        "services": ["tes-authz-test"],
+    }
+    data = policy_data(
+        render(
+            *AUTH_SIDECAR,
+            "--set-json",
+            'auth.issuers[0].serviceClients=[{"clientId": "gw"}]',
+        )
+    )
+    assert data.keys() == reference.keys()
+    assert data["members"].keys() == reference["members"].keys()
+    assert data["service_clients"][0].keys() == reference["service_clients"][0].keys()
+    # Of the same types, down to the items of the lists
+    for key, value in reference.items():
+        assert type(data[key]) is type(value)
+    for key in ("values", "prefixes"):
+        assert isinstance(data["members"][key], list)
+    for key in ("iss", "client_id"):
+        assert isinstance(data["service_clients"][0][key], str)
+    assert all(isinstance(s, str) for s in data["services"])
+
+
+@pytest.mark.parametrize(
+    ("args", "image", "pull_policy"),
+    [
+        (
+            ("--set", "authz.deploy.image.tag=0.2.0@sha256:" + "b" * 64),
+            "docker.io/elixircloud/tes-authz:0.2.0@sha256:" + "b" * 64,
+            None,
+        ),
+        (
+            (
+                "--set",
+                "authz.deploy.image.repository=registry.example.org/tes-authz",
+                "--set",
+                "authz.deploy.image.tag=ci",
+                "--set",
+                "authz.deploy.image.pullPolicy=Never",
+            ),
+            "registry.example.org/tes-authz:ci",
+            "Never",
+        ),
+    ],
+)
+def test_authz_sidecar_image(
+    args: tuple[str, ...], image: str, pull_policy: str | None
+) -> None:
+    """The sidecar's image comes from the values, also with a digest.
+
+    Args:
+        args: `helm template` arguments.
+        image: The expected image.
+        pull_policy: The expected pull policy, if any.
+    """
+    container_ = sidecar(render(*AUTH_SIDECAR, *args))
+    assert container_ is not None
+    assert container_["image"] == image
+    assert container_.get("imagePullPolicy") == pull_policy
+
+
+def test_authz_sidecar_ports() -> None:
+    """Other ports change the sidecar's settings, URL and probes."""
+    manifests = render(
+        *AUTH_SIDECAR,
+        "--set",
+        "authz.deploy.port=9090",
+        "--set-string",
+        "authz.deploy.opaPort=9191",
+    )
+    container_ = sidecar(manifests)
+    assert container_ is not None
+    variables = {var["name"]: var["value"] for var in container_["env"]}
+    assert variables["TES_AUTHZ_PORT"] == "9090"
+    assert variables["TES_AUTHZ_OPA_PORT"] == "9191"
+    assert variables["SHIM_BASE_URL"] == "http://127.0.0.1:9090"
+    assert "for p in (9090, 9191)" in container_["livenessProbe"]["exec"]["command"][2]
+    assert env(manifests)["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == (
+        "http://127.0.0.1:9090/access/v1/evaluation"
+    )
+
+
+def test_authz_sidecar_security_context_resources() -> None:
+    """The sidecar's security context and resources merge with the defaults.
+
+    null removes a field (e.g., on clusters that need a writable root file
+    system), or the whole context.
+    """
+    container_ = sidecar(
+        render(
+            *AUTH_SIDECAR,
+            "--set",
+            "authz.deploy.securityContext.readOnlyRootFilesystem=null",
+            "--set",
+            "authz.deploy.securityContext.runAsUser=65534",
+            "--set",
+            "authz.deploy.resources.limits.cpu=1",
+        )
+    )
+    assert container_ is not None
+    assert container_["securityContext"] == {
+        "allowPrivilegeEscalation": False,
+        "capabilities": {"drop": ["ALL"]},
+        "runAsUser": 65534,
+    }
+    assert container_["resources"]["limits"] == {"cpu": 1, "memory": "384Mi"}
+    container_ = sidecar(
+        render(
+            *AUTH_SIDECAR,
+            "--set",
+            "authz.deploy.securityContext=null",
+            "--set",
+            "authz.deploy.resources=null",
+        )
+    )
+    assert container_ is not None
+    assert "securityContext" not in container_
+    assert "resources" not in container_
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (
+            {"authz": {"decisionService": {"url": DECISION_SERVICE}}},
+            "authz.decisionService.url is set, but the chart runs tes-authz as a"
+            " sidecar (authz.deploy.enabled)",
+        ),
+        (
+            {"authz": {"decisionService": {"credentialSecret": {"name": "authz"}}}},
+            "authz.decisionService.credentialSecret is set, but the chart runs"
+            " tes-authz as a sidecar",
+        ),
+        (
+            {"authz": {"deploy": {"port": 8080}}},
+            "authz.deploy.port is 8080, the API's port (tesk.port)",
+        ),
+        (
+            {"authz": {"deploy": {"opaPort": 8080}}},
+            "authz.deploy.opaPort is 8080, the API's port (tesk.port)",
+        ),
+        (
+            {"authz": {"deploy": {"port": 8181}}},
+            "authz.deploy.port and authz.deploy.opaPort are both 8181",
+        ),
+        (
+            {"authz": {"deploy": {"image": {"tag": ""}}}},
+            "authz.deploy.image.tag must be set",
+        ),
+        (
+            {"authz": {"policy": {"createEntitlements": ["urn:a b"]}}},
+            "authz.policy.createEntitlements[0] must be non-blank printable ASCII"
+            " without spaces",
+        ),
+        (
+            {
+                "auth": {
+                    "issuers": [
+                        {"url": ISSUER, "serviceClients": [{"clientId": "my gw"}]}
+                    ]
+                }
+            },
+            "auth.issuers[0].serviceClients[0].clientId must be non-blank"
+            " printable ASCII without spaces",
+        ),
+        (
+            {
+                "authz": {
+                    "decisionService": {"claims": ["groups"]},
+                    "policy": {"createEntitlements": ["urn:a"]},
+                }
+            },
+            "authz.policy.entitlementClaim eduperson_entitlement must be one of"
+            " authz.decisionService.claims (groups)",
+        ),
+        (
+            {
+                "authz": {
+                    "decisionService": {"claims": []},
+                    "policy": {"createEntitlements": ["urn:a"]},
+                }
+            },
+            "authz.policy.entitlementClaim eduperson_entitlement must be one of"
+            " authz.decisionService.claims ()",
+        ),
+        (
+            {"serviceInfo": {"id": " org.example.tes"}},
+            "serviceInfo.id has spaces around it",
+        ),
+        # With a service info of the operator's own, the chart's isn't
+        # rendered, so only the policy data check the ID
+        (
+            {"serviceInfo": {"existingConfigMap": "my-info", "id": None}},
+            "serviceInfo.id must be non-blank printable ASCII",
+        ),
+        (
+            {
+                "serviceInfo": {
+                    "existingConfigMap": "my-info",
+                    "id": 12345678901234567890,
+                }
+            },
+            "serviceInfo.id is a number too large to be exact",
+        ),
+    ],
+)
+def test_authz_sidecar_invalid(
+    values: dict[str, Any], message: str, tmp_path: Path
+) -> None:
+    """The chart fails on values that the sidecar can't run with.
+
+    The URL and credential of an external decision service, ports that the
+    pod already uses, and policy data that tes-authz would refuse or that
+    no caller could match.
+
+    Args:
+        values: Values on top of mode auth with the sidecar.
+        message: The expected error.
+        tmp_path: A directory for the values file.
+    """
+    sidecar_values = merge(
+        AUTH_VALUES,
+        {"authz": {"deploy": {"enabled": True}, "decisionService": {"url": ""}}},
+    )
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_values(tmp_path, merge(sidecar_values, values))
+    assert message in error.value.stderr
+
+
+@pytest.mark.parametrize("key", ["createEntitlements", "imagePrefixes"])
+def test_authz_policy_external(key: str, tmp_path: Path) -> None:
+    """With an external decision service, the sidecar's policy data fail.
+
+    They would have no effect; the external service has its own policy.
+
+    Args:
+        key: The key of `authz.policy`.
+        tmp_path: A directory for the values file.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_auth(tmp_path, {"authz": {"policy": {key: ["urn:a"]}}})
+    assert f"authz.policy.{key} is set, but the chart runs no tes-authz sidecar" in (
+        error.value.stderr
+    )
+
+
+def test_authz_policy_noauth() -> None:
+    """With mode noauth, the sidecar's values are ignored, as all of `authz`."""
+    manifests = render(
+        "--set-json",
+        'authz.policy.createEntitlements=["urn:a"]',
+        "--set",
+        "authz.deploy.port=8080",
+    )
+    assert sidecar(manifests) is None
+    assert find(manifests, "ConfigMap", "tesk-authz-policy") is None
+
+
+@pytest.mark.parametrize(
+    ("args", "warned"),
+    [
+        ((), True),
+        (("--set-json", 'authz.policy.createEntitlements=["urn:a"]'), False),
+        (
+            ("--set-json", 'auth.issuers[0].serviceClients=[{"clientId": "gw"}]'),
+            False,
+        ),
+        (
+            (
+                "--set",
+                "authz.deploy.enabled=false",
+                "--set",
+                "authz.decisionService.url=" + DECISION_SERVICE,
+            ),
+            False,
+        ),
+    ],
+)
+def test_notes_authz_nobody(
+    args: tuple[str, ...], warned: bool, tmp_path: Path
+) -> None:
+    """The notes warn if the sidecar's policy data let nobody create tasks.
+
+    Args:
+        args: `helm template` arguments on top of mode auth with the sidecar.
+        warned: Whether the notes warn.
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(*AUTH_SIDECAR, *args, tmp_path=tmp_path)
+    assert ("lets nobody create\ntasks" in text) is warned
+
+
+@pytest.mark.parametrize(
+    ("args", "warned"),
+    [
+        ((), False),
+        (("--set", "serviceInfo.existingConfigMap=my-info"), True),
+        (
+            (
+                "--set",
+                "serviceInfo.existingConfigMap=my-info",
+                "--set",
+                "serviceInfo.id=org.example.tes",
+            ),
+            False,
+        ),
+        (
+            (
+                "--set",
+                "serviceInfo.existingConfigMap=my-info",
+                "--set",
+                "authz.deploy.enabled=false",
+                "--set",
+                "authz.decisionService.url=" + DECISION_SERVICE,
+            ),
+            False,
+        ),
+    ],
+)
+def test_notes_authz_existing_service_info(
+    args: tuple[str, ...], warned: bool, tmp_path: Path
+) -> None:
+    """The notes warn if the sidecar may not know the service's ID.
+
+    With a service info of the operator's own (`existingConfigMap`), the
+    sidecar's policy data still take the ID from `serviceInfo.id`; while it
+    is the chart's default, it is likely not the ID that tesk-api sends.
+
+    Args:
+        args: `helm template` arguments on top of mode auth with the sidecar.
+        warned: Whether the notes warn.
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(*AUTH_SIDECAR, *args, tmp_path=tmp_path)
+    assert ("serviceInfo.id is the chart's default, but" in text) is warned
+
+
+def test_authz_null(tmp_path: Path) -> None:
+    """With `authz: null`, the chart fails with a message, not a crash.
+
+    Helm then drops the chart's defaults of `authz` too, so the sidecar has
+    no image; the templates must not fail on the missing maps first.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(*AUTH_SIDECAR, "--set", "authz=null")
+    assert "authz.deploy.image.tag must be set" in error.value.stderr
+    assert "nil pointer" not in error.value.stderr
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        notes(*AUTH_SIDECAR, "--set", "authz=null", tmp_path=tmp_path)
+    assert "nil pointer" not in error.value.stderr
+
+
+def test_auth_values_as_text(tmp_path: Path) -> None:
+    """IDs that YAML reads as numbers or booleans are passed on as text.
+
+    Whole numbers from values files keep their digits, not scientific
+    notation; trimmed; blank optional values are left out.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    path = tmp_path / "values.yaml"
+    path.write_text(
+        "tesk:\n"
+        "  image:\n"
+        "    tag: 2.1.0\n"
+        "auth:\n"
+        "  mode: auth\n"
+        "  issuers:\n"
+        "    - url: https://login.example.org/oidc/\n"
+        "      jwksUri: ''\n"
+        "      clientClaim: '  '\n"
+        "      audiences: [12345678, ' portal ', 'yes']\n"
+        "      serviceClients:\n"
+        "        - clientId: 0\n"
+        "        - clientId: true\n"
+        "  tokenValidator: ''\n"
+        "authz:\n"
+        "  deploy:\n"
+        "    enabled: false\n"
+        "  decisionService:\n"
+        f"    url: {DECISION_SERVICE}\n"
+        "    claims: [' entitlements ']\n"
+    )
+    variables = access_control(env(render("--values", str(path))))
+    assert variables == {
+        "TESK_API_AUTH_ISSUERS_0_URL": ISSUER,
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "12345678",
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_1": "portal",
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_2": "yes",
+        "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID": "0",
+        "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_1_CLIENTID": "true",
+        "TESK_API_AUTHZ_DECISIONSERVICE_URL": DECISION_SERVICE,
+        "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "entitlements",
+    }
+
+
+def test_auth_number_too_large(tmp_path: Path) -> None:
+    """A client ID that is a number too large to be exact fails.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    path = tmp_path / "values.yaml"
+    path.write_text(
+        "auth:\n"
+        "  issuers:\n"
+        "    - url: https://login.example.org/oidc/\n"
+        "      serviceClients:\n"
+        "        - clientId: 12345678901234567890\n"
+    )
+    # The values file replaces the issuers of `AUTH_VALUES`
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--values", auth_values_file(tmp_path, {}), "--values", str(path))
+    assert "auth.issuers[0].serviceClients[0].clientId is a number too large" in (
+        error.value.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "variable", "expected"),
+    [
+        (
+            ("--set", "auth.clockSkewSeconds=0"),
+            "TESK_API_AUTH_CLOCK_SKEW_SECONDS",
+            "0",
+        ),
+        (
+            ("--set-string", "auth.clockSkewSeconds=030"),
+            "TESK_API_AUTH_CLOCK_SKEW_SECONDS",
+            "30",
+        ),
+        (
+            ("--set", "auth.maxTokenAgeSeconds=2147483647"),
+            "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS",
+            "2147483647",
+        ),
+        (("--set", "auth.timeoutSeconds=60"), "TESK_API_AUTH_TIMEOUT_SECONDS", "60"),
+        (
+            ("--set-string", "authz.decisionService.timeoutSeconds=1"),
+            "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT",
+            "1",
+        ),
+        (("--set", "auth.timeoutSeconds=null"), "TESK_API_AUTH_TIMEOUT_SECONDS", None),
+        (
+            ("--set-string", "auth.timeoutSeconds="),
+            "TESK_API_AUTH_TIMEOUT_SECONDS",
+            None,
+        ),
+        (
+            ("--set", "auth.requireAccessTokenType=false"),
+            "TESK_API_AUTH_REQUIRE_ACCESS_TOKEN_TYPE",
+            "false",
+        ),
+        (
+            ("--set-string", "auth.requireAccessTokenType=true"),
+            "TESK_API_AUTH_REQUIRE_ACCESS_TOKEN_TYPE",
+            "true",
+        ),
+        (
+            ("--set", "auth.requireAccessTokenType=null"),
+            "TESK_API_AUTH_REQUIRE_ACCESS_TOKEN_TYPE",
+            None,
+        ),
+    ],
+)
+def test_auth_settings(
+    args: tuple[str, ...], variable: str, expected: str | None
+) -> None:
+    """Settings of the token validation and the decision service.
+
+    Whole numbers lose leading zeros; null and empty leave tesk-api's
+    defaults.
+
+    Args:
+        args: More `helm template` arguments.
+        variable: The variable of tesk-api.
+        expected: Its value, or `None` if it isn't set.
+    """
+    assert env(render(*AUTH, *args)).get(variable) == expected
+
+
+def test_auth_whole_numbers_values_file(tmp_path: Path) -> None:
+    """Whole numbers from a values file (floats in Helm) are integers.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = {
+        "auth": {"maxTokenAgeSeconds": 12345678, "timeoutSeconds": 10},
+        "authz": {"decisionService": {"timeoutSeconds": 2}},
+    }
+    variables = env(render_auth(tmp_path, values))
+    assert {
+        name: variables[name]
+        for name in (
+            "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS",
+            "TESK_API_AUTH_TIMEOUT_SECONDS",
+            "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT",
+        )
+    } == {
+        "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS": "12345678",
+        "TESK_API_AUTH_TIMEOUT_SECONDS": "10",
+        "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT": "2",
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        (
+            "auth.timeoutSeconds",
+            "61",
+            "auth.timeoutSeconds must be a whole number from 1 to 60",
+        ),
+        ("auth.timeoutSeconds", "0", "from 1 to 60"),
+        (
+            "auth.maxTokenAgeSeconds",
+            "0",
+            "auth.maxTokenAgeSeconds must be a whole number from 1",
+        ),
+        ("auth.clockSkewSeconds", "2147483648", "from 0 to 2147483647"),
+        ("auth.clockSkewSeconds", "99999999999", "from 0 to 2147483647"),
+        (
+            "authz.decisionService.timeoutSeconds",
+            "61",
+            "authz.decisionService.timeoutSeconds must be a whole number from 1 to 60",
+        ),
+    ],
+)
+def test_auth_whole_numbers_out_of_range(key: str, value: str, message: str) -> None:
+    """Numbers out of tesk-api's range fail, also as strings of digits.
+
+    Args:
+        key: The value.
+        value: Its value, as a string (which the schema lets through).
+        message: Part of the error.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(*AUTH, "--set-string", f"{key}={value}")
+    assert message in error.value.stderr
+
+
+@pytest.mark.parametrize(
+    ("tag", "refused"),
+    [
+        ("2.0.0", True),
+        ("v2.0.1", True),
+        ("2.1.0-rc.1", False),
+        ("2.1.0", False),
+        ("2.2.0", False),
+        ("sha-156724f2091d074b4c0e991e64ee02afd48206ee", False),
+        ("dev", False),
+    ],
+)
+def test_auth_needs_api_2_1(tag: str, refused: bool) -> None:
+    """Mode auth needs tesk-api 2.1.0 or later.
+
+    Earlier versions have the group model and don't read the issuers and the
+    decision service; tags that aren't versions count as newer.
+
+    Args:
+        tag: `tesk.image.tag`.
+        refused: Whether the chart fails.
+    """
+    args = (*AUTH, "--set", f"tesk.image.tag={tag}")
+    if refused:
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            render(*args)
+        assert f"auth.mode auth needs tesk-api 2.1.0 or later, not {tag}" in (
+            error.value.stderr
+        )
+    else:
+        assert env(render(*args))["SPRING_PROFILES_ACTIVE"] == "auth"
+
+
+def test_noauth_old_api() -> None:
+    """Mode noauth works with tesk-api 2.0.0 too, which sets no new variable."""
+    variables = env(render("--set", "tesk.image.tag=2.0.0"))
+    assert variables["SPRING_PROFILES_ACTIVE"] == "noauth"
+    assert not access_control(variables)
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"auth": {"issuers": []}}, "auth.mode auth needs at least one issuer"),
+        ({"auth": {"issuers": None}}, "auth.mode auth needs at least one issuer"),
+        (
+            {"auth": {"issuers": [{"audiences": ["a"]}]}},
+            "auth.issuers[0].url must be set",
+        ),
+        (
+            {"auth": {"issuers": [{"url": ISSUER}]}},
+            "auth.issuers[0] needs audiences",
+        ),
+        (
+            {
+                "auth": {
+                    "issuers": [{"url": ISSUER, "audiences": [], "serviceClients": []}]
+                }
+            },
+            "auth.issuers[0] needs audiences",
+        ),
+        (
+            {"auth": {"issuers": [{"url": ISSUER, "audiences": ["a", " "]}]}},
+            "at '/auth/issuers/0/audiences/1'",
+        ),
+        (
+            {
+                "auth": {
+                    "issuers": [
+                        {"url": ISSUER, "audiences": ["a"]},
+                        {"url": ISSUER, "audiences": ["b"]},
+                    ]
+                }
+            },
+            f"auth.issuers lists {ISSUER} twice",
+        ),
+        (
+            {
+                "auth": {
+                    "issuers": [
+                        {"url": ISSUER, "serviceClients": [{"allowAnyAudience": True}]}
+                    ]
+                }
+            },
+            "auth.issuers[0].serviceClients[0].clientId must be set",
+        ),
+        (
+            {
+                "auth": {
+                    "issuers": [
+                        {
+                            "url": ISSUER,
+                            "serviceClients": [{"clientId": "gw"}, {"clientId": " gw"}],
+                        }
+                    ]
+                }
+            },
+            'auth.issuers[0].serviceClients lists "gw" twice',
+        ),
+        (
+            {"authz": {"decisionService": {"url": ""}}},
+            "auth.mode auth with authz.deploy.enabled false needs"
+            " authz.decisionService.url",
+        ),
+        (
+            {"authz": {"decisionService": None}},
+            "auth.mode auth with authz.deploy.enabled false needs"
+            " authz.decisionService.url",
+        ),
+        (
+            {"authz": {"decisionService": {"claims": ["a", " "]}}},
+            "at '/authz/decisionService/claims/1'",
+        ),
+        (
+            {"authz": {"operations": ["get", "list"]}},
+            "authz.operations must include create, not only get, list",
+        ),
+    ],
+)
+def test_auth_incomplete(values: dict[str, Any], message: str, tmp_path: Path) -> None:
+    """What tesk-api 2.1.0 wouldn't start with fails, naming the value.
+
+    Args:
+        values: Values on top of the least ones of mode auth (`AUTH`).
+        message: Part of the error.
+        tmp_path: A directory for the values file.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_auth(tmp_path, values)
+    assert message in error.value.stderr
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (
+            {"auth": {"issuers": [{"url": ISSUER, "audiences": ["a", " "]}]}},
+            "auth.issuers[0].audiences has a blank value",
+        ),
+        (
+            {"authz": {"decisionService": {"claims": ["a", " "]}}},
+            "authz.decisionService.claims has a blank value",
+        ),
+    ],
+)
+def test_auth_blank_without_schema(
+    values: dict[str, Any], message: str, tmp_path: Path
+) -> None:
+    """Blank audiences and claims fail also without the schema.
+
+    Args:
+        values: Values on top of the least ones of mode auth (`AUTH`).
+        message: Part of the error.
+        tmp_path: A directory for the values file.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_auth(tmp_path, values, "--skip-schema-validation")
+    assert message in error.value.stderr
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {
+            "auth": {
+                "issuers": [{"url": "http://login.example.org/", "audiences": ["a"]}]
+            }
+        },
+        {
+            "auth": {
+                "issuers": [
+                    {"url": "https://login.example.org/?a=b", "audiences": ["a"]}
+                ]
+            }
+        },
+        {
+            "auth": {
+                "issuers": [{"url": "https://login.example.org/#a", "audiences": ["a"]}]
+            }
+        },
+        {"auth": {"issuers": [{"url": "login.example.org", "audiences": ["a"]}]}},
+        {"auth": {"issuers": [{"url": "https://:443/", "audiences": ["a"]}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "jwksUri": "https://@keys/"}]}},
+        {"authz": {"decisionService": {"url": "https://:443/evaluation"}}},
+        {"auth": {"issuers": [{"url": ISSUER, "audience": "a"}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "audiences": "a"}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "audiences": [""]}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "jwksUri": "http://keys.example.org/"}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "userinfoUri": "ftp://x.example.org/"}]}},
+        {"auth": {"issuers": [{"url": ISSUER, "serviceClients": ["gw"]}]}},
+        {
+            "auth": {
+                "issuers": [
+                    {
+                        "url": ISSUER,
+                        "serviceClients": [{"clientId": "gw", "audiences": ["a"]}],
+                    }
+                ]
+            }
+        },
+        {
+            "auth": {
+                "issuers": [
+                    {
+                        "url": ISSUER,
+                        "serviceClients": [
+                            {"clientId": "gw", "allowAnyAudience": "yes"}
+                        ],
+                    }
+                ]
+            }
+        },
+        {"auth": {"issuers": {"url": ISSUER}}},
+        {"auth": {"algorithms": ["HS256"]}},
+        {"auth": {"algorithms": ["RS256", "RS256"]}},
+        {"auth": {"algorithms": "RS256"}},
+        {"auth": {"requireAccessTokenType": "yes"}},
+        {"auth": {"clockSkewSeconds": -1}},
+        {"auth": {"timeoutSeconds": 61}},
+        {"auth": {"timeoutSeconds": "10s"}},
+        {"auth": {"maxTokenAgeSeconds": 1.5}},
+        {"auth": {"tokenValidator": "introspection"}},
+        {"authz": {"decisionService": {"url": "http://authz.example.org/evaluation"}}},
+        {"authz": {"decisionService": {"timeoutSeconds": 0}}},
+        {"authz": {"decisionService": {"claims": "eduperson_entitlement"}}},
+        {
+            "authz": {
+                "decisionService": {"credentialSecret": {"name": "a", "key": "a/b"}}
+            }
+        },
+        {"authz": {"decisionService": {"credentialFile": "/etc/credential"}}},
+        {"authz": {"operations": ["create", "delete"]}},
+        {"authz": {"operations": ["create", "create"]}},
+        {"authz": {"failure": {"create": "open"}}},
+        {"authz": {"failure": {"get": "maybe"}}},
+        {"authz": {"failure": {"delete": "open"}}},
+        {"authz": {"sidecar": {}}},
+        {"authz": {"deploy": {"enabled": "yes"}}},
+        {"authz": {"deploy": {"image": {"digest": "sha256:0"}}}},
+        {"authz": {"deploy": {"image": {"pullPolicy": "Sometimes"}}}},
+        {"authz": {"deploy": {"port": 0}}},
+        {"authz": {"deploy": {"opaPort": 65536}}},
+        {"authz": {"deploy": {"port": "80a"}}},
+        {"authz": {"deploy": {"probes": {}}}},
+        {"authz": {"policy": {"createEntitlements": ["urn:a", " "]}}},
+        {"authz": {"policy": {"imagePrefixes": "docker.io/"}}},
+        {"authz": {"policy": {"imagePrefixes": [""]}}},
+        {"authz": {"policy": {"entitlementClaim": ""}}},
+        {"authz": {"policy": {"members": {"values": ["urn:a"]}}}},
+    ],
+)
+def test_auth_schema_invalid(values: dict[str, Any], tmp_path: Path) -> None:
+    """The schema rejects what tesk-api would refuse, and unknown keys.
+
+    URLs must be https, or http to localhost (as tesk-api accepts); issuer
+    URLs have no query or fragment.
+
+    Args:
+        values: Values on top of the least ones of mode auth (`AUTH`).
+        tmp_path: A directory for the values file.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_auth(tmp_path, values)
+    assert "values don't meet the specifications of the schema" in error.value.stderr
+
+
+@pytest.mark.parametrize(
+    ("url", "decision"),
+    [
+        ("http://localhost:8180/realms/tes", "http://localhost:8181/evaluation"),
+        ("http://127.0.0.1/", "http://[::1]:8181/access/v1/evaluation"),
+        ("HTTPS://login.example.org", "https://authz.example.org/evaluation?a=b"),
+    ],
+)
+def test_auth_urls_valid(url: str, decision: str, tmp_path: Path) -> None:
+    """Plain http to localhost passes the schema, as tesk-api accepts it.
+
+    Args:
+        url: The issuer's URL.
+        decision: The decision service's URL.
+        tmp_path: A directory for the values file.
+    """
+    values = {
+        "auth": {"issuers": [{"url": url, "audiences": ["a"]}]},
+        "authz": {"decisionService": {"url": decision}},
+    }
+    variables = env(render_auth(tmp_path, values))
+    assert variables["TESK_API_AUTH_ISSUERS_0_URL"] == url
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == decision
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ("--set-json", f'auth.issuers=[{{"url": "{ISSUER}", "audiences": ["a"]}}]'),
+            'auth.issuers needs auth.mode auth, not "noauth"',
+        ),
+        (
+            ("--set", f"authz.decisionService.url={DECISION_SERVICE}"),
+            'authz.decisionService.url needs auth.mode auth, not "noauth"',
+        ),
+    ],
+)
+def test_noauth_refuses_access_control(args: tuple[str, ...], message: str) -> None:
+    """With mode noauth, issuers or a decision service fail.
+
+    They suggest that mode auth is meant; tesk-api refuses the decision
+    service's settings with noauth.
+
+    Args:
+        args: More `helm template` arguments.
+        message: Part of the error.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(*args)
+    assert message in error.value.stderr
+
+
+def test_noauth_ignores_authz_settings() -> None:
+    """With mode noauth, the other settings of the decision service are left out.
+
+    tesk-api refuses any of them with noauth, also the chart's default claims.
+    """
+    variables = env(
+        render(
+            "--set-json",
+            'authz={"operations": ["create", "list"], "failure": {"list": "open"},'
+            ' "decisionService": {"timeoutSeconds": 3, "claims": ["a"]}}',
+            "--set",
+            "auth.timeoutSeconds=5",
+        )
+    )
+    assert not access_control(variables)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ({"claims": []}, {}),
+        ({"claims": None}, {}),
+        (
+            {"claims": ["eduperson_entitlement", "voperson_external_affiliation"]},
+            {
+                "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
+                "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_1": (
+                    "voperson_external_affiliation"
+                ),
+            },
+        ),
+    ],
+)
+def test_authz_claims(
+    values: dict[str, Any], expected: dict[str, str], tmp_path: Path
+) -> None:
+    """The claims for the decision service; empty or null sends none.
+
+    Args:
+        values: `authz.decisionService` on top of `AUTH`.
+        expected: The variables of the claims.
+        tmp_path: A directory for the values file.
+    """
+    variables = env(render_auth(tmp_path, {"authz": {"decisionService": values}}))
+    claims = {
+        name: value
+        for name, value in variables.items()
+        if name.startswith("TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS")
+    }
+    assert claims == expected
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ({}, {}),
+        ({"operations": [], "failure": {}}, {}),
+        ({"operations": None, "failure": None}, {}),
+        ({"failure": {"cancel": None}}, {}),
+        (
+            {
+                "operations": ["list", "create"],
+                "failure": {"list": "open", "create": "closed"},
+            },
+            {
+                "TESK_API_AUTHZ_OPERATIONS_0": "list",
+                "TESK_API_AUTHZ_OPERATIONS_1": "create",
+                "TESK_API_AUTHZ_FAILURE_LIST": "open",
+                "TESK_API_AUTHZ_FAILURE_CREATE": "closed",
+            },
+        ),
+    ],
+)
+def test_authz_operations(
+    values: dict[str, Any], expected: dict[str, str], tmp_path: Path
+) -> None:
+    """The operations of the decision service and what failed decisions do.
+
+    Empty or null leaves tesk-api's defaults (create only, closed).
+
+    Args:
+        values: `authz` on top of `AUTH`.
+        expected: The variables of the operations and failure modes.
+        tmp_path: A directory for the values file.
+    """
+    variables = env(render_auth(tmp_path, {"authz": values}))
+    operations = {
+        name: value
+        for name, value in variables.items()
+        if name.startswith(("TESK_API_AUTHZ_OPERATIONS", "TESK_API_AUTHZ_FAILURE"))
+    }
+    assert operations == expected
+
+
+@pytest.mark.parametrize(
+    ("clients", "warned"),
+    [
+        ([{"clientId": "gw"}], None),
+        ([{"clientId": "gw", "allowAnyAudience": False}], None),
+        ([{"clientId": "gw", "allowAnyAudience": True}, {"clientId": "b"}], "gw"),
+        (
+            [
+                {"clientId": "gw", "allowAnyAudience": "true"},
+                {"clientId": "tests", "allowAnyAudience": True},
+            ],
+            "gw, tests",
+        ),
+    ],
+)
+def test_notes_allow_any_audience(
+    clients: list[dict[str, Any]], warned: str | None, tmp_path: Path
+) -> None:
+    """The notes warn about service clients accepted for any audience.
+
+    Args:
+        clients: `auth.issuers[0].serviceClients`.
+        warned: The client IDs that the warning names, or `None`.
+        tmp_path: A directory for the values file and the chart's copy.
+    """
+    values = {"auth": {"issuers": [{"url": ISSUER, "serviceClients": clients}]}}
+    text = notes("--values", auth_values_file(tmp_path, values), tmp_path=tmp_path)
+    if warned is None:
+        assert "allowAnyAudience" not in text
+    else:
+        assert f"allowAnyAudience: true\n({warned})" in text
+
+
+def _yaml_blocks(path: Path, heading: str) -> list[Any]:
+    """Get the documents of the first YAML code block below a heading.
+
+    Args:
+        path: The Markdown file.
+        heading: The heading, with its `#` signs.
+
+    Returns:
+        The documents of the block (separated by `---`), parsed.
+    """
+    text = path.read_text()
+    assert f"\n{heading}\n" in text, heading
+    section = text.split(f"\n{heading}\n", 1)[1]
+    match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
+    assert match is not None, heading
+    return list(yaml.safe_load_all(match[1]))
+
+
 def _yaml_block(path: Path, heading: str) -> dict[str, Any]:
     """Get the first YAML code block below a heading of a Markdown file.
 
@@ -569,12 +1956,9 @@ def _yaml_block(path: Path, heading: str) -> dict[str, Any]:
     Returns:
         The block, parsed.
     """
-    text = path.read_text()
-    assert f"\n{heading}\n" in text, heading
-    section = text.split(f"\n{heading}\n", 1)[1]
-    match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
-    assert match is not None, heading
-    block: dict[str, Any] = yaml.safe_load(match[1])
+    documents = _yaml_blocks(path, heading)
+    assert len(documents) == 1, heading
+    block: dict[str, Any] = documents[0]
     return block
 
 
@@ -583,6 +1967,7 @@ def test_auth_ls_login_example(tmp_path: Path) -> None:
 
     Its endpoints are those of LS Login's discovery document
     (https://login.aai.lifescience-ri.eu/oidc/.well-known/openid-configuration).
+    With tesk-api 2.1.0, until it is the chart's `appVersion`.
 
     Args:
         tmp_path: A directory for the values file.
@@ -590,23 +1975,96 @@ def test_auth_ls_login_example(tmp_path: Path) -> None:
     values = _yaml_block(
         CHART.parents[1] / "docs" / "deployment.md", "### LS Login and other providers"
     )
-    path = tmp_path / "values.yaml"
-    path.write_text(yaml.safe_dump(values))
-    variables = env(render("--values", str(path)))
+    manifests = render_values(tmp_path, values, *API_2_1)
+    variables = env(manifests)
     login = "https://login.aai.lifescience-ri.eu/oidc"
     assert variables["SPRING_PROFILES_ACTIVE"] == "auth"
-    assert variables["SECURITY_OAUTH2_RESOURCE_USER_INFO_URI"] == f"{login}/userinfo"
-    assert variables["TESK_API_AUTHORISATION_GROUPS_CLAIM"] == "eduperson_entitlement"
-    assert (
-        variables["TESK_API_AUTHORISATION_GROUP_PREFIX"]
-        == "urn:geant:lifescience-ri.eu:group:"
-    )
-    assert variables["TESK_API_AUTHORISATION_GROUP_SUFFIX"] == "#aai.lifescience-ri.eu"
+    assert access_control(variables) == {
+        "TESK_API_AUTH_ISSUERS_0_URL": f"{login}/",
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_0": "my-portal",
+        "TESK_API_AUTH_ISSUERS_0_AUDIENCES_1": "my-swagger-ui",
+        "TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID": "my-gateway",
+        "TESK_API_AUTHZ_DECISIONSERVICE_URL": SIDECAR_URL,
+        "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
+    }
+    data = policy_data(manifests)
+    assert data["members"]["values"] == [
+        "urn:geant:lifescience-ri.eu:group:my-vo#login.aai.lifescience-ri.eu"
+    ]
+    assert data["service_clients"] == [{"iss": f"{login}/", "client_id": "my-gateway"}]
     assert (
         variables["TESK_API_SWAGGER_OAUTH_AUTHORIZATION_ENDPOINT"]
         == f"{login}/authorize"
     )
     assert variables["TESK_API_SWAGGER_OAUTH_TOKEN_ENDPOINT"] == f"{login}/token"
+
+
+def test_authz_sidecar_example(tmp_path: Path) -> None:
+    """The sidecar example of the deployment guide renders as documented.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = _yaml_block(
+        CHART.parents[1] / "docs" / "deployment.md", "#### The tes-authz sidecar"
+    )
+    manifests = render_values(tmp_path, values, *API_2_1)
+    assert sidecar(manifests) is not None
+    data = policy_data(manifests)
+    assert data["image_prefixes"] == ["docker.io/library/", "ghcr.io/my-org/"]
+    assert data["service_clients"] == [
+        {"iss": "https://login.aai.lifescience-ri.eu/oidc/", "client_id": "my-gateway"}
+    ]
+
+
+def test_authz_external_example(tmp_path: Path) -> None:
+    """The external decision service example of the deployment guide renders.
+
+    Args:
+        tmp_path: A directory for the values file.
+    """
+    values = merge(
+        {"auth": AUTH_VALUES["auth"]},
+        _yaml_block(
+            CHART.parents[1] / "docs" / "deployment.md",
+            "#### An external decision service",
+        ),
+    )
+    manifests = render_values(tmp_path, values, *API_2_1)
+    assert sidecar(manifests) is None
+    variables = env(manifests)
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == (
+        "https://tes-authz.example.org/access/v1/evaluation"
+    )
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_CREDENTIALFILE"] == (
+        "/etc/tesk/authz/credential"
+    )
+
+
+def test_auth_migration_example(tmp_path: Path) -> None:
+    """The migration example of the upgrade notes fails before and renders after.
+
+    The values of chart 0.4.0 (group model, claim, token clients) fail,
+    naming each removed value; the converted values render.
+
+    Args:
+        tmp_path: A directory for the values files.
+    """
+    before, after = _yaml_blocks(
+        CHART.parents[1] / "docs" / "upgrading.md",
+        "### Access control of tesk-api 2.1.0",
+    )
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render_values(tmp_path, before)
+    for key in ("envBaseGroup", "claim", "tokenClients", "userInfoUri"):
+        assert f"  - auth.{key}: use " in error.value.stderr
+    variables = env(render_values(tmp_path, after, *API_2_1))
+    assert variables["SPRING_PROFILES_ACTIVE"] == "auth"
+    assert (
+        variables["TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID"]
+        == (before["auth"]["tokenClients"]["clients"][0])
+    )
+    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
 
 
 def test_resources() -> None:
@@ -1492,8 +2950,7 @@ def test_probes_defaults() -> None:
         ),
         (
             (
-                "--set",
-                "auth.mode=auth",
+                *AUTH,
                 "--set",
                 "auth.serviceInfoPublic=false",
                 "--set",
@@ -1548,12 +3005,12 @@ def test_probes_port() -> None:
     ("args", "http"),
     [
         ((), True),
-        (("--set", "auth.mode=auth"), True),
-        (("--set", "auth.mode=auth", "--set", "auth.serviceInfoPublic=null"), True),
+        (AUTH, True),
+        ((*AUTH, "--set", "auth.serviceInfoPublic=null"), True),
         (("--set", "auth.mode=noauth", "--set", "auth.serviceInfoPublic=false"), True),
-        (("--set", "auth.mode=auth", "--set", "auth.serviceInfoPublic=false"), False),
+        ((*AUTH, "--set", "auth.serviceInfoPublic=false"), False),
         (
-            ("--set", "auth.mode=auth", "--set-string", "auth.serviceInfoPublic=false"),
+            (*AUTH, "--set-string", "auth.serviceInfoPublic=false"),
             False,
         ),
     ],
@@ -1633,8 +3090,7 @@ def test_probes_schema_invalid(name: str) -> None:
 def test_auth() -> None:
     """With authentication, the OAuth client secret is rendered."""
     manifests = render(
-        "--set",
-        "auth.mode=auth",
+        *AUTH,
         "--set",
         "auth.clientId=client",
         "--set",
@@ -1657,9 +3113,7 @@ def test_auth_without_client_secret(args: tuple[str, ...]) -> None:
     Args:
         args: More `helm template` arguments.
     """
-    manifests = render(
-        "--set", "auth.mode=auth", "--set", "auth.clientId=client", *args
-    )
+    manifests = render(*AUTH, "--set", "auth.clientId=client", *args)
     secret = get(manifests, "Secret", "tesk-oauth-client")
     assert secret["stringData"] == {"id": "client", "secret": ""}
 
@@ -1829,796 +3283,6 @@ def test_notes_cors_unset_old_api(tmp_path: Path) -> None:
     """
     text = notes("--set", "tesk.image.tag=1.2.0", *CORE_0_11, tmp_path=tmp_path)
     assert "tesk.cors.allowedOrigins is set" not in text
-
-
-CLAIM = (
-    "TESK_API_AUTHORISATION_CLAIM_ENABLED",
-    "TESK_API_AUTHORISATION_CLAIM_NAME",
-    "TESK_API_AUTHORISATION_CLAIM_VALUES",
-)
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        (),
-        ("--set", "auth.claim.enabled=false", "--set", "auth.claim.name=x"),
-        ("--set-string", "auth.claim.enabled=false"),
-        ("--set-json", "auth.claim=null"),
-        ("--set-json", "auth.claim.enabled=null"),
-        (
-            "--set",
-            "auth.mode=noauth",
-            "--set-json",
-            'auth.claim={"enabled": true, "name": "x", "values": ["a"]}',
-        ),
-        ("--set", "auth.mode=noauth", "--set", "auth.claim.enabled=true"),
-    ],
-)
-def test_auth_claim_off(args: tuple[str, ...]) -> None:
-    """Off by default, and with mode noauth: none of the claim's variables.
-
-    Rendered with mode auth, unless the arguments set noauth: with mode
-    noauth, all endpoints are open, so the claim isn't checked.
-
-    Args:
-        args: The `helm template` arguments.
-    """
-    variables = env(render("--set", "auth.mode=auth", *args))
-    assert not set(CLAIM) & set(variables)
-
-
-@pytest.mark.parametrize(
-    ("args", "name", "values"),
-    [
-        (
-            (
-                "--set-json",
-                'auth.claim={"enabled": true, "name": "eduperson_entitlement",'
-                ' "values": ["urn:geant:example.org:group:tesk#example.org"]}',
-            ),
-            "eduperson_entitlement",
-            "urn:geant:example.org:group:tesk#example.org",
-        ),
-        (
-            (
-                "--set-string",
-                "auth.claim.enabled=true",
-                "--set",
-                "auth.claim.name=eduperson_assurance",
-                "--set-json",
-                'auth.claim.values=["a", "b c", "d"]',
-            ),
-            "eduperson_assurance",
-            "a,b c,d",
-        ),
-        (
-            (
-                "--set-json",
-                'auth.claim={"enabled": true, "name": " entitlements ",'
-                ' "values": [" a ", "\\u000b", "b"]}',
-            ),
-            "entitlements",
-            "a,b",
-        ),
-    ],
-)
-def test_auth_claim(args: tuple[str, ...], name: str, values: str) -> None:
-    """With `auth.claim.enabled`, the claim's name and values are passed on.
-
-    The values are trimmed, blank ones left out, and joined with commas,
-    as tesk-api splits them.
-
-    Args:
-        args: The `helm template` arguments.
-        name: The expected `TESK_API_AUTHORISATION_CLAIM_NAME`.
-        values: The expected `TESK_API_AUTHORISATION_CLAIM_VALUES`.
-    """
-    variables = env(render("--set", "auth.mode=auth", *args))
-    assert variables["TESK_API_AUTHORISATION_CLAIM_ENABLED"] == "true"
-    assert variables["TESK_API_AUTHORISATION_CLAIM_NAME"] == name
-    assert variables["TESK_API_AUTHORISATION_CLAIM_VALUES"] == values
-
-
-@pytest.mark.parametrize(
-    "claim",
-    [
-        '{"enabled": true, "values": ["a"]}',
-        '{"enabled": true, "name": "", "values": ["a"]}',
-        '{"enabled": true, "name": "  ", "values": ["a"]}',
-        '{"enabled": true, "name": "x"}',
-        '{"enabled": true, "name": "x", "values": []}',
-        '{"enabled": true, "name": "x", "values": null}',
-        '{"enabled": true, "name": "x", "values": ["\\u000b"]}',
-        '{"enabled": true, "name": "x", "values": ["\\u00a0"]}',
-    ],
-)
-def test_auth_claim_incomplete(claim: str) -> None:
-    """Turned on without a name or values, the chart fails, as tesk-api would.
-
-    Args:
-        claim: `auth.claim`, as JSON.
-    """
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render("--set", "auth.mode=auth", "--set-json", f"auth.claim={claim}")
-    assert "auth.claim.enabled needs auth.claim.name and" in error.value.stderr
-
-
-@pytest.mark.parametrize(
-    "claim",
-    [
-        '{"enabled": "yes", "name": "x", "values": ["a"]}',
-        '{"enabled": 1, "name": "x", "values": ["a"]}',
-        '{"enabled": true, "name": "x", "values": ["a,b"]}',
-        '{"enabled": true, "name": "x", "values": [""]}',
-        '{"enabled": true, "name": "x", "values": [" "]}',
-        '{"enabled": true, "name": "x", "values": "a"}',
-        '{"enabled": true, "name": "x", "values": [1]}',
-        '{"enabled": true, "name": ["x"], "values": ["a"]}',
-        '{"enabled": true, "name": "x", "values": ["a"], "value": "b"}',
-    ],
-)
-def test_auth_claim_invalid(claim: str) -> None:
-    """The schema rejects values that tesk-api would split or ignore.
-
-    Args:
-        claim: `auth.claim`, as JSON.
-    """
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render("--set-json", f"auth.claim={claim}")
-    assert "values don't meet the specifications of the schema" in error.value.stderr
-
-
-# The variables of tokens of allow-listed clients, by key of
-# `auth.tokenClients` (`tesk.tokenClientsEnv`)
-TOKEN_CLIENTS = {
-    "enabled": "TESK_API_AUTHORISATION_SERVICE_CLIENTS_ENABLED",
-    "issuer": "TESK_API_AUTHORISATION_SERVICE_CLIENTS_ISSUER",
-    "jwksUri": "TESK_API_AUTHORISATION_SERVICE_CLIENTS_JWKS_URI",
-    "claim": "TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENT_CLAIM",
-    "clients": "TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENTS",
-    "requireAtJwt": "TESK_API_AUTHORISATION_SERVICE_CLIENTS_REQUIRE_ACCESS_TOKEN_TYPE",
-    "requireClientSubject": (
-        "TESK_API_AUTHORISATION_SERVICE_CLIENTS_REQUIRE_CLIENT_SUBJECT"
-    ),
-}
-# The variables of tesk-api 2.0.0, with which 2.1.0 doesn't start, also
-# empty (tesk-api#215)
-TOKEN_CLIENTS_REMOVED = {
-    "TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENT_IDS",
-    "TESK_API_AUTHORISATION_SERVICE_CLIENTS_AUDIENCE",
-}
-ISSUER = "https://login.example.org/oidc/"
-AUDIENCE = "https://tes.example.org"
-# The first tesk-api release with audiences per client (tesk-api#215)
-API_2_1 = ("--set", "tesk.image.tag=2.1.0")
-
-
-def token_clients(**values: Any) -> tuple[str, ...]:
-    """`helm template` arguments with mode auth and `auth.tokenClients`.
-
-    With tesk-api 2.1.0, which the setting needs.
-
-    Args:
-        values: Keys of `auth.tokenClients` on top of an issuer and one
-            client with an audience, with the setting on; None removes a key.
-
-    Returns:
-        The arguments.
-    """
-    settings = {
-        "enabled": True,
-        "issuer": ISSUER,
-        "clients": {"gateway": {"audiences": [AUDIENCE]}},
-        **values,
-    }
-    settings = {key: value for key, value in settings.items() if value is not None}
-    return (
-        *API_2_1,
-        "--set",
-        "auth.mode=auth",
-        "--set-json",
-        f"auth.tokenClients={json.dumps(settings)}",
-    )
-
-
-def rendered_clients(variables: dict[str, Any]) -> Any:
-    """Get the clients that the chart passes on to tesk-api, parsed.
-
-    Args:
-        variables: The environment of the API container.
-
-    Returns:
-        The JSON of `TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENTS`, parsed.
-    """
-    return json.loads(variables[TOKEN_CLIENTS["clients"]])
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        (),
-        ("--set", "auth.tokenClients.enabled=false"),
-        ("--set-string", "auth.tokenClients.enabled=false"),
-        ("--set-json", "auth.tokenClients=null"),
-        ("--set-json", "auth.tokenClients.enabled=null"),
-        (
-            "--set-json",
-            f'auth.tokenClients={{"enabled": false, "issuer": "{ISSUER}",'
-            ' "clients": {"gateway": {"audiences": ["a"]}},'
-            ' "requireAtJwt": false}',
-        ),
-        # Off, an incomplete client isn't checked
-        ("--set-json", 'auth.tokenClients.clients={"gateway": {}}'),
-    ],
-)
-def test_auth_token_clients_off(args: tuple[str, ...]) -> None:
-    """Off by default: none of the variables, and the manifests unchanged.
-
-    Args:
-        args: The `helm template` arguments.
-    """
-    manifests = render("--set", "auth.mode=auth", *args)
-    variables = set(env(manifests))
-    assert not (set(TOKEN_CLIENTS.values()) | TOKEN_CLIENTS_REMOVED) & variables
-    assert manifests == render("--set", "auth.mode=auth")
-
-
-def test_auth_token_clients_minimal() -> None:
-    """An issuer and clients with audiences turn it on, with the claim `client_id`.
-
-    The clients and the audiences of each are one JSON object; the variables
-    of tesk-api 2.0.0 aren't rendered. The JWKS URI, the `typ` check and the
-    `sub` check are left to tesk-api's defaults (discovery, `at+jwt`
-    required, `sub` the client ID).
-    """
-    clients = {
-        "gateway": {"audiences": [AUDIENCE]},
-        "smoke": {"audiences": [AUDIENCE, "tesk-smoke"]},
-    }
-    variables = env(render(*token_clients(clients=clients)))
-    assert {
-        key: variables.get(name)
-        for key, name in TOKEN_CLIENTS.items()
-        if key != "clients"
-    } == {
-        "enabled": "true",
-        "issuer": ISSUER,
-        "jwksUri": None,
-        "claim": "client_id",
-        "requireAtJwt": None,
-        "requireClientSubject": None,
-    }
-    assert rendered_clients(variables) == clients
-    assert not TOKEN_CLIENTS_REMOVED & set(variables)
-
-
-@pytest.mark.parametrize("enabled", [True, "true"])
-def test_auth_token_clients_all(enabled: bool | str) -> None:
-    """All keys set are passed on; booleans as `true` and `false`.
-
-    Client IDs and audiences are trimmed, an `allowAnyAudience` that isn't
-    true is left out, and so are null clients (null removes a key, e.g.,
-    one that another values file sets).
-
-    Args:
-        enabled: `auth.tokenClients.enabled`.
-    """
-    args = token_clients(
-        enabled=enabled,
-        jwksUri="https://login.example.org/oidc/jwk",
-        claim="azp",
-        clients={
-            " a ": {"audiences": [" https://a.example.org ", "x"]},
-            "b c": {"audiences": ["y"], "allowAnyAudience": False},
-            "d": {"audiences": ["z"], "allowAnyAudience": "false"},
-            "e,f": {"allowAnyAudience": True},
-            "g": {"allowAnyAudience": "true", "audiences": []},
-            "h": {"allowAnyAudience": True, "audiences": None},
-            "i": {"audiences": ["w"], "allowAnyAudience": None},
-            "removed": None,
-        },
-        requireAtJwt=False,
-        requireClientSubject="false",
-    )
-    variables = env(render(*args))
-    assert {
-        key: variables.get(name)
-        for key, name in TOKEN_CLIENTS.items()
-        if key != "clients"
-    } == {
-        "enabled": "true",
-        "issuer": ISSUER,
-        "jwksUri": "https://login.example.org/oidc/jwk",
-        "claim": "azp",
-        "requireAtJwt": "false",
-        "requireClientSubject": "false",
-    }
-    assert rendered_clients(variables) == {
-        "a": {"audiences": ["https://a.example.org", "x"]},
-        "b c": {"audiences": ["y"]},
-        "d": {"audiences": ["z"]},
-        "e,f": {"allowAnyAudience": True},
-        "g": {"allowAnyAudience": True},
-        "h": {"allowAnyAudience": True},
-        "i": {"audiences": ["w"]},
-    }
-
-
-@pytest.mark.parametrize(
-    ("values", "expected"),
-    [
-        ({"requireAtJwt": True}, "true"),
-        ({"requireAtJwt": "true"}, "true"),
-        ({"requireAtJwt": "false"}, "false"),
-        ({"requireClientSubject": True}, "true"),
-        ({"requireClientSubject": False}, "false"),
-        ({"claim": ""}, None),
-        ({"claim": "  "}, None),
-        ({"claim": " azp "}, "azp"),
-        ({"claim": None}, "client_id"),
-        ({"jwksUri": ""}, None),
-    ],
-)
-def test_auth_token_clients_optional(
-    values: dict[str, Any], expected: str | None
-) -> None:
-    """Optional keys: empty leaves tesk-api's default; unset, the chart's.
-
-    Args:
-        values: One optional key of `auth.tokenClients`.
-        expected: The value of its variable, or None if it is left out.
-    """
-    ((key, _),) = values.items()
-    variables = env(render(*token_clients(**values)))
-    assert variables.get(TOKEN_CLIENTS[key]) == expected
-    assert variables[TOKEN_CLIENTS["enabled"]] == "true"
-
-
-def test_auth_token_clients_values_file(tmp_path: Path) -> None:
-    """Booleans, and a client ID and an audience that look like numbers.
-
-    Args:
-        tmp_path: A directory for the values file.
-    """
-    values = tmp_path / "values.yaml"
-    values.write_text(
-        "auth:\n"
-        "  mode: auth\n"
-        "  tokenClients:\n"
-        "    enabled: true\n"
-        f"    issuer: {ISSUER}\n"
-        "    clients:\n"
-        "      gateway:\n"
-        f"        audiences: [{AUDIENCE}]\n"
-        "      12345:\n"
-        "        audiences: ['67890']\n"
-        "      any:\n"
-        "        allowAnyAudience: true\n"
-        "    requireAtJwt: true\n"
-    )
-    variables = env(render(*API_2_1, "-f", str(values)))
-    assert variables[TOKEN_CLIENTS["enabled"]] == "true"
-    assert rendered_clients(variables) == {
-        "gateway": {"audiences": [AUDIENCE]},
-        "12345": {"audiences": ["67890"]},
-        "any": {"allowAnyAudience": True},
-    }
-    assert variables[TOKEN_CLIENTS["requireAtJwt"]] == "true"
-
-
-def test_auth_token_clients_json_escaped() -> None:
-    """Quotes, backslashes and other characters stay valid JSON."""
-    clients = {'a"b\\c': {"audiences": ['x"y\\z', "<&>", "ü\u00e9"]}}
-    variables = env(render(*token_clients(clients=clients)))
-    assert rendered_clients(variables) == clients
-
-
-def test_auth_token_clients_with_claim() -> None:
-    """Tokens of clients and authorisation by a claim can be on together."""
-    variables = env(
-        render(
-            *token_clients(),
-            "--set-json",
-            'auth.claim={"enabled": true, "name": "x", "values": ["a"]}',
-        )
-    )
-    assert variables[TOKEN_CLIENTS["enabled"]] == "true"
-    assert variables["TESK_API_AUTHORISATION_CLAIM_ENABLED"] == "true"
-
-
-NEEDS = "auth.tokenClients.enabled needs auth.tokenClients.issuer"
-NEEDS_MODE = "auth.tokenClients.enabled needs auth.mode auth"
-
-
-@pytest.mark.parametrize(
-    ("args", "message"),
-    [
-        (
-            ("--set", "auth.mode=noauth", "--set", "auth.tokenClients.enabled=true"),
-            NEEDS_MODE,
-        ),
-        ((*token_clients(), "--set", "auth.mode=noauth"), NEEDS_MODE),
-        (
-            (
-                *API_2_1,
-                "--set-json",
-                f'auth.tokenClients={{"enabled": true, "issuer": "{ISSUER}"}}',
-                "--set-json",
-                "auth.mode=null",
-            ),
-            NEEDS_MODE,
-        ),
-        (token_clients(issuer=None), NEEDS),
-        (token_clients(issuer=""), NEEDS),
-        (token_clients(clients=None), NEEDS),
-        (token_clients(clients={}), NEEDS),
-        # The empty list of chart 0.4.0 counts as no client
-        (token_clients(clients=[]), NEEDS),
-        (token_clients(clients={"gateway": None}), NEEDS),
-        (
-            token_clients(clients={"\u000b": {"audiences": ["a"]}}),
-            "auth.tokenClients.clients has a blank client ID",
-        ),
-        (
-            token_clients(clients={"\u00a0": {"audiences": ["a"]}}),
-            "auth.tokenClients.clients has a blank client ID",
-        ),
-        (
-            token_clients(
-                clients={"a": {"audiences": ["x"]}, " a": {"audiences": ["y"]}}
-            ),
-            'auth.tokenClients.clients has client "a" twice',
-        ),
-        (
-            token_clients(clients={"gateway": {}}),
-            'auth.tokenClients.clients: client "gateway" needs audiences',
-        ),
-        (
-            token_clients(clients={"gateway": {"audiences": []}}),
-            'client "gateway" needs audiences',
-        ),
-        (
-            token_clients(clients={"gateway": {"audiences": None}}),
-            'client "gateway" needs audiences',
-        ),
-        (
-            token_clients(
-                clients={"gateway": {"audiences": [], "allowAnyAudience": False}}
-            ),
-            'client "gateway" needs audiences',
-        ),
-        (
-            token_clients(clients={"gateway": {"audiences": ["a", "\u00a0"]}}),
-            'client "gateway" has a blank audience',
-        ),
-        (
-            token_clients(
-                clients={"gateway": {"audiences": ["a"], "allowAnyAudience": True}}
-            ),
-            'client "gateway" has both audiences and allowAnyAudience',
-        ),
-        (
-            token_clients(
-                clients={"gateway": {"audiences": ["a"], "allowAnyAudience": "true"}}
-            ),
-            'client "gateway" has both audiences and allowAnyAudience',
-        ),
-    ],
-)
-def test_auth_token_clients_incomplete(args: tuple[str, ...], message: str) -> None:
-    """Turned on without an issuer, valid clients or mode auth, the chart fails.
-
-    It refuses what tesk-api 2.1.0 refuses at startup (tesk-api#215): no
-    client, a blank or duplicate client ID (after trimming), a client
-    without audiences (unless `allowAnyAudience` is true), with a blank
-    audience, or with both.
-
-    Args:
-        args: The `helm template` arguments.
-        message: Part of the expected error.
-    """
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render(*args)
-    assert message in error.value.stderr
-
-
-@pytest.mark.parametrize(
-    "values",
-    [
-        {"enabled": "yes"},
-        {"enabled": 1},
-        {"issuer": "login.example.org"},
-        {"issuer": ["https://login.example.org"]},
-        {"jwksUri": "ftp://login.example.org/jwk"},
-        {"issuer": "http://login.example.org/oidc/"},
-        {"jwksUri": "http://login.example.org/jwk"},
-        {"requireClientSubject": "no"},
-        {"clients": "gateway"},
-        {"clients": {"": {"audiences": ["a"]}}},
-        {"clients": {" ": {"audiences": ["a"]}}},
-        {"clients": {"gateway": "a"}},
-        {"clients": {"gateway": ["a"]}},
-        {"clients": {"gateway": {"audiences": "a"}}},
-        {"clients": {"gateway": {"audiences": [""]}}},
-        {"clients": {"gateway": {"audiences": [" "]}}},
-        {"clients": {"gateway": {"audiences": [1]}}},
-        {"clients": {"gateway": {"audiences": [None]}}},
-        {"clients": {"gateway": {"audiences": [["a"]]}}},
-        {"clients": {"gateway": {"allowAnyAudience": "yes"}}},
-        {"clients": {"gateway": {"allowAnyAudience": 1}}},
-        {"allowAnyAudience": "yes"},
-        {"allowAnyAudience": 1},
-        {"clients": {"gateway": {"audiences": ["a"], "audience": "a"}}},
-        {"clients": {"gateway": {"audiences": ["a"], "clockSkew": 1}}},
-        {"claim": ["azp"]},
-        {"requireAtJwt": "yes"},
-        {"client": ["gateway"]},
-    ],
-)
-def test_auth_token_clients_invalid(values: dict[str, Any]) -> None:
-    """The schema rejects values that tesk-api would refuse or ignore.
-
-    Args:
-        values: Keys of `auth.tokenClients` on top of a complete setting.
-    """
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render(*token_clients(**values))
-    assert "values don't meet the specifications of the schema" in error.value.stderr
-
-
-# The section of the upgrade notes on audiences per client
-AUDIENCES_UPGRADING = "audiences-per-client-of-tokenclients"
-REMOVED_AUDIENCE = "auth.tokenClients.audience"
-REMOVED_ANY_AUDIENCE = "auth.tokenClients.allowAnyAudience"
-REMOVED_CLIENT_LIST = "auth.tokenClients.clients (a list)"
-
-
-@pytest.mark.parametrize(
-    ("values", "removed"),
-    [
-        ({"audience": AUDIENCE}, [REMOVED_AUDIENCE]),
-        ({"allowAnyAudience": True}, [REMOVED_ANY_AUDIENCE]),
-        ({"allowAnyAudience": "true"}, [REMOVED_ANY_AUDIENCE]),
-        ({"clients": ["gateway"]}, [REMOVED_CLIENT_LIST]),
-        (
-            {"audience": AUDIENCE, "allowAnyAudience": True, "clients": ["a"]},
-            [REMOVED_AUDIENCE, REMOVED_ANY_AUDIENCE, REMOVED_CLIENT_LIST],
-        ),
-        # Also when off, so that they aren't ignored unnoticed
-        (
-            {"enabled": False, "audience": AUDIENCE, "clients": ["a"]},
-            [REMOVED_AUDIENCE, REMOVED_CLIENT_LIST],
-        ),
-    ],
-)
-def test_auth_token_clients_removed(values: dict[str, Any], removed: list[str]) -> None:
-    """The form of chart 0.4.0 fails with a hint to the upgrade notes.
-
-    A shared `audience` and `allowAnyAudience`, and `clients` as a list of
-    IDs: the schema lets them through, so that the chart can say what
-    replaces them.
-
-    Args:
-        values: Keys of `auth.tokenClients` on top of a complete setting.
-        removed: The keys that the error names.
-    """
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render(*token_clients(**values))
-    stderr = error.value.stderr
-    assert "a map from client ID" in stderr
-    assert f"upgrading/#{AUDIENCES_UPGRADING}" in stderr
-    for key in (REMOVED_AUDIENCE, REMOVED_ANY_AUDIENCE, REMOVED_CLIENT_LIST):
-        assert (f"  - {key}\n" in stderr) is (key in removed)
-
-
-# The keys of `auth.tokenClients` of chart 0.4.0 with its defaults, e.g.,
-# with `helm upgrade --reuse-values`, which renders with the old release's
-# defaults
-TOKEN_CLIENTS_0_4_DEFAULTS = {"audience": "", "allowAnyAudience": False, "clients": []}
-
-
-@pytest.mark.parametrize("enabled", [False, None])
-def test_auth_token_clients_removed_defaults_off(enabled: bool | None) -> None:
-    """Off, the defaults of chart 0.4.0 render as without them.
-
-    Args:
-        enabled: `auth.tokenClients.enabled`.
-    """
-    settings = {**TOKEN_CLIENTS_0_4_DEFAULTS, "enabled": enabled, "issuer": ""}
-    manifests = render(
-        "--set",
-        "auth.mode=auth",
-        "--set-json",
-        f"auth.tokenClients={json.dumps(settings)}",
-    )
-    assert manifests == render("--set", "auth.mode=auth")
-
-
-@pytest.mark.parametrize(
-    "values",
-    [
-        {"audience": ""},
-        {"audience": None},
-        {"allowAnyAudience": False},
-        {"allowAnyAudience": None},
-        {"allowAnyAudience": "false"},
-    ],
-)
-def test_auth_token_clients_removed_defaults_on(values: dict[str, Any]) -> None:
-    """On, the defaults of chart 0.4.0 beside the new clients are ignored.
-
-    Args:
-        values: A removed key with a default of chart 0.4.0.
-    """
-    ((key, value),) = values.items()
-    args = (
-        *token_clients(),
-        "--set-json",
-        f"auth.tokenClients.{key}={json.dumps(value)}",
-    )
-    variables = env(render(*args))
-    assert rendered_clients(variables) == {"gateway": {"audiences": [AUDIENCE]}}
-    assert not TOKEN_CLIENTS_REMOVED & set(variables)
-
-
-def test_auth_token_clients_upgrading_anchor() -> None:
-    """The hint links to a section of the upgrade notes that exists."""
-    upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
-    assert "\n### Audiences per client of tokenClients\n" in upgrading
-
-
-@pytest.mark.parametrize(
-    ("tag", "refused"),
-    [
-        ("1.2.0", True),
-        ("2.0.0-rc.1", True),
-        ("2.0.0", True),
-        ("v2.0.0", True),
-        ("2.0.1", True),
-        # The pre-releases of 2.1.0 count as 2.1.0 (`tesk.tagBefore`)
-        ("2.1.0-rc.1", False),
-        ("2.1.0", False),
-        ("v2.1.0", False),
-        ("2.2.0", False),
-        ("dev", False),
-    ],
-)
-def test_auth_token_clients_old_api(tag: str, refused: bool) -> None:
-    """On with tesk-api before 2.1.0, the chart fails.
-
-    tesk-api 2.0.0 reads the clients in another form and doesn't start
-    without it; earlier versions ignore the setting and refuse the clients'
-    tokens. Tags that aren't versions (e.g., dev) aren't checked.
-
-    Args:
-        tag: `tesk.image.tag`.
-        refused: Whether the chart fails.
-    """
-    args = (*token_clients(), "--set", f"tesk.image.tag={tag}", *CORE_0_11)
-    if not refused:
-        assert env(render(*args))[TOKEN_CLIENTS["enabled"]] == "true"
-        return
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render(*args)
-    stderr = error.value.stderr
-    assert "auth.tokenClients needs tesk-api 2.1.0 or later" in stderr
-    assert f"upgrading/#{AUDIENCES_UPGRADING}" in stderr
-
-
-def test_auth_token_clients_default_api() -> None:
-    """Without a tag, the chart's `appVersion` decides as the same tag would."""
-    settings = {
-        "enabled": True,
-        "issuer": ISSUER,
-        "clients": {"gateway": {"audiences": [AUDIENCE]}},
-    }
-    args = (
-        "--set",
-        "auth.mode=auth",
-        "--set-json",
-        f"auth.tokenClients={json.dumps(settings)}",
-    )
-    tag = ("--set-string", f"tesk.image.tag={METADATA['appVersion']}")
-    try:
-        expected = render(*args, *tag)
-    except subprocess.CalledProcessError as error:
-        with pytest.raises(subprocess.CalledProcessError) as default:
-            render(*args)
-        assert default.value.stderr == error.stderr
-        return
-    assert render(*args) == expected
-
-
-def test_auth_token_clients_old_api_off() -> None:
-    """Off, the setting doesn't restrict the version of tesk-api."""
-    variables = env(render("--set", "tesk.image.tag=1.2.0", *CORE_0_11))
-    assert TOKEN_CLIENTS["enabled"] not in variables
-
-
-LEGACY_USER_LABELS = "TESK_API_AUTHORISATION_LEGACY_USER_LABELS"
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        (),
-        ("--set", "auth.legacyUserLabels=false"),
-        ("--set-string", "auth.legacyUserLabels=false"),
-        ("--set-json", "auth.legacyUserLabels=null"),
-        ("--set", "auth.mode=noauth", "--set", "auth.legacyUserLabels=true"),
-    ],
-)
-def test_auth_legacy_user_labels_off(args: tuple[str, ...]) -> None:
-    """Off by default, and with mode noauth: tesk-api's default (off) applies.
-
-    Rendered with mode auth, unless the arguments set noauth: with mode
-    noauth, all endpoints are open, so tasks aren't matched to creators.
-
-    Args:
-        args: The `helm template` arguments.
-    """
-    variables = env(render("--set", "auth.mode=auth", *args))
-    assert LEGACY_USER_LABELS not in variables
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ("--set", "auth.legacyUserLabels=true"),
-        ("--set-string", "auth.legacyUserLabels=true"),
-    ],
-)
-def test_auth_legacy_user_labels(args: tuple[str, ...]) -> None:
-    """With mode auth, `auth.legacyUserLabels: true` turns the setting on.
-
-    Args:
-        args: The `helm template` arguments.
-    """
-    variables = env(render("--set", "auth.mode=auth", *args))
-    assert variables[LEGACY_USER_LABELS] == "true"
-
-
-def test_auth_legacy_user_labels_values_file(tmp_path: Path) -> None:
-    """A boolean from a values file is passed on as the string `true`.
-
-    Args:
-        tmp_path: A directory for the values file.
-    """
-    values = tmp_path / "values.yaml"
-    values.write_text("auth:\n  mode: auth\n  legacyUserLabels: true\n")
-    assert env(render("-f", str(values)))[LEGACY_USER_LABELS] == "true"
-
-
-def test_auth_legacy_user_labels_with_claim() -> None:
-    """The setting and authorisation by a claim can be on together."""
-    variables = env(
-        render(
-            "--set",
-            "auth.mode=auth",
-            "--set",
-            "auth.legacyUserLabels=true",
-            "--set",
-            "auth.serviceInfoPublic=false",
-            "--set-json",
-            'auth.claim={"enabled": true, "name": "x", "values": ["a"]}',
-        )
-    )
-    assert variables[LEGACY_USER_LABELS] == "true"
-    assert variables["TESK_API_AUTHORISATION_CLAIM_ENABLED"] == "true"
-    assert variables["TESK_API_SERVICE_INFO_PUBLIC"] == "false"
-
-
-@pytest.mark.parametrize("value", ['"yes"', "1", "[]", '{"enabled": true}'])
-def test_auth_legacy_user_labels_invalid(value: str) -> None:
-    """The schema accepts only booleans (also as strings) and null.
-
-    Args:
-        value: `auth.legacyUserLabels`, as JSON.
-    """
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render("--set-json", f"auth.legacyUserLabels={value}")
-    assert "values don't meet the specifications of the schema" in error.value.stderr
 
 
 @pytest.mark.parametrize(
@@ -3476,7 +4140,7 @@ def test_notes_ftp_secret_without_credentials(
         (("--set", "auth.clientSecret="), False),
         (("--set", "auth.clientSecret=s3cr3t"), True),
         (("--set", "auth.clientSecret=0"), True),
-        (("--set", "auth.mode=auth", "--set", "auth.clientSecret=s3cr3t"), True),
+        ((*AUTH, "--set", "auth.clientSecret=s3cr3t"), True),
     ],
 )
 def test_notes_client_secret(
@@ -3723,7 +4387,7 @@ def test_auth_quoting(value: str, tmp_path: Path) -> None:
             }
         )
     )
-    manifests = render("-f", str(values))
+    manifests = render("-f", str(values), *AUTH)
     secret = get(manifests, "Secret", "tesk-oauth-client")
     assert secret["stringData"] == {"id": value, "secret": value}
 
@@ -3731,8 +4395,7 @@ def test_auth_quoting(value: str, tmp_path: Path) -> None:
 def test_auth_numeric() -> None:
     """Numbers set with `--set` are strings."""
     manifests = render(
-        "--set",
-        "auth.mode=auth",
+        *AUTH,
         "--set",
         "auth.clientId=123",
         "--set",
@@ -3759,7 +4422,7 @@ def test_secret_numbers_values_file(
             }
         )
     )
-    manifests = render("-f", str(values))
+    manifests = render("-f", str(values), *AUTH)
     expected_data = {"username": expected, "password": expected}
     assert get(manifests, "Secret", "tesk-ftp")["stringData"] == expected_data
     assert get(manifests, "Secret", "tesk-oauth-client")["stringData"] == {
@@ -3776,7 +4439,7 @@ def test_secret_unset() -> None:
     string; the deprecated client secret is empty, so that an upgrade clears
     it.
     """
-    manifests = render("--set", "auth.mode=auth")
+    manifests = render(*AUTH)
     assert find(manifests, "Secret", "tesk-ftp") is None
     assert get(manifests, "Secret", "tesk-oauth-client")["stringData"] == {
         "id": None,
@@ -4043,8 +4706,7 @@ ALL_OBJECTS = (
     "ftp.netrcSecret=netrc",
     "--set",
     "storage=openstack",
-    "--set",
-    "auth.mode=auth",
+    *AUTH,
     "--set",
     "tesk.executor.podSecurityContext.fsGroup=1",
 )
@@ -4303,7 +4965,8 @@ def test_removed_keys_lists() -> None:
     upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
     documented = {
         line.split("`")[1]
-        for line in upgrading[upgrading.index("| Old name | New name |") :]
+        for header in ("| Old name | New name |", "| Removed value | Replaced by |")
+        for line in upgrading[upgrading.index(header) :]
         .split("\n\n")[0]
         .splitlines()[2:]
     }
@@ -4319,6 +4982,59 @@ def test_removed_keys_link() -> None:
     assert f"upgrading/#{anchor}" in error.value.stderr
     upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
     assert "\n### Resource names from the release name\n" in upgrading
+
+
+def test_removed_keys_own_links() -> None:
+    """Removed values with a section of their own link only to it."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--set-json", 'auth.tokenClients={"enabled": true}')
+    assert "resource-names-from-the-release-name" not in error.value.stderr
+    assert "Rename or remove them as each line says:" in error.value.stderr
+    assert "upgrading/#access-control-of-tesk-api-210" in error.value.stderr
+
+
+def test_removed_keys_mixed_links() -> None:
+    """With a removed value without a section, the heading links the renames."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(
+            "--set",
+            "host_name=x",
+            "--set-json",
+            'auth.tokenClients={"enabled": true}',
+        )
+    assert "upgrading/#resource-names-from-the-release-name" in error.value.stderr
+    assert "upgrading/#access-control-of-tesk-api-210" in error.value.stderr
+
+
+def test_auth_number_too_large_key(tmp_path: Path) -> None:
+    """A client ID too large to be exact is named by its full key.
+
+    Args:
+        tmp_path: A directory for the values files.
+    """
+    path = tmp_path / "clients.yaml"
+    path.write_text(
+        "auth:\n"
+        "  issuers:\n"
+        "    - url: https://login.example.org/oidc/\n"
+        "      audiences: [portal]\n"
+        "    - url: https://login.example.net/oidc/\n"
+        "      serviceClients:\n"
+        "        - clientId: gw\n"
+        "        - clientId: 12345678901234567890\n"
+        "          allowAnyAudience: true\n"
+    )
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(
+            "--skip-schema-validation",
+            "--values",
+            auth_values_file(tmp_path, {}),
+            "--values",
+            str(path),
+        )
+    assert "auth.issuers[1].serviceClients[1].clientId is a number too large" in (
+        error.value.stderr
+    )
 
 
 @pytest.mark.parametrize(
@@ -4462,7 +5178,8 @@ def test_schema_invalid(args: tuple[str, ...]) -> None:
             }
         },
         {"auth": {"serviceInfoPublic": "false"}},
-        {"auth": {"legacyUserLabels": "true"}},
+        {"auth": {"requireAccessTokenType": "false"}},
+        {"authz": {"decisionService": {"timeoutSeconds": "5"}}},
         {"global": {"anything": True}},
         {"ingress": {"className": 123}},
         {"tesk": {"resources": {"limits": {"nvidia.com/gpu": 1}}}},
@@ -4502,7 +5219,10 @@ def test_schema_permissive(values: dict[str, Any], tmp_path: Path) -> None:
         "tesk.strategy.rollingUpdate.surge",
         "transfer.pvc",
         "auth.envSubGroup",
-        "auth.groups.delimiter",
+        "auth.issuer",
+        "authz.decisionService.uri",
+        "authz.decisionService.credentialFile",
+        "authz.operation",
         "auth.swaggerOauth.implicit",
         "auth.userInfoURI",
         "service.port",
@@ -4793,47 +5513,6 @@ def test_notes_max_queue_old_api(
         "--set", "tesk.maxQueueSeconds=3600", *new_taskmaster, *args, tmp_path=tmp_path
     )
     assert ("tesk.maxQueueSeconds is set, but tesk-api" in text) is warned
-
-
-@pytest.mark.parametrize(
-    ("args", "warned"),
-    [
-        ((), APP_VERSION < (1, 2)),
-        (("--set", "tesk.image.tag=1.1.0"), True),
-        (("--set", "tesk.image.tag=v1.1"), True),
-        (("--set", "tesk.image.tag=1.2.0-rc.1"), False),
-        (("--set", "tesk.image.tag=1.2.0"), False),
-        (("--set", "tesk.image.tag=dev"), False),
-        (("--set", "tesk.image.tag=1.1.0", "--set", "auth.mode=noauth"), False),
-        (
-            ("--set", "tesk.image.tag=1.1.0", "--set", "auth.legacyUserLabels=false"),
-            False,
-        ),
-    ],
-)
-def test_notes_legacy_user_labels_old_api(
-    tmp_path: Path, args: tuple[str, ...], warned: bool
-) -> None:
-    """The notes warn if `auth.legacyUserLabels` is on with tesk-api before 1.2.0.
-
-    Those versions ignore the setting.
-
-    Args:
-        tmp_path: A directory for a copy of the chart.
-        args: Further `helm template` arguments (image tag, mode, setting).
-        warned: Whether the notes warn.
-    """
-    text = notes(
-        "--set",
-        "auth.mode=auth",
-        "--set",
-        "auth.legacyUserLabels=true",
-        *CORE_0_11,
-        *args,
-        tmp_path=tmp_path,
-    )
-    assert ("auth.legacyUserLabels is on, but tesk-api" in text) is warned
-    assert "auth.legacyUserLabels is on" not in notes(tmp_path=tmp_path)
 
 
 def _tags(api: str, taskmaster: str) -> tuple[str, ...]:
@@ -5329,10 +6008,58 @@ def test_restricted_values_pin() -> None:
     Once the chart's `appVersion` is 2.1.0 or later, the pin of a dev build
     must go.
     """
-    smoke = yaml.safe_load(RESTRICTED_VALUES.read_text())
     major, minor, *_ = (int(part) for part in METADATA["appVersion"].split("."))
-    if (major, minor) >= (2, 1):
-        assert "image" not in smoke["tesk"], "remove the tesk-api pin"
+    for path in (RESTRICTED_VALUES, AUTH_SMOKE_VALUES):
+        smoke = yaml.safe_load(path.read_text())
+        if (major, minor) >= (2, 1):
+            assert "image" not in smoke["tesk"], f"remove the tesk-api pin of {path}"
+
+
+AUTH_SMOKE_VALUES = CHART.parents[1] / "tests" / "smoke" / "auth" / "values.yaml"
+
+
+def test_auth_smoke_values() -> None:
+    """The auth smoke test's values render with the sidecar, restricted-ready.
+
+    On top of the restricted case's values, as in the `auth` case of
+    `.github/actions/install-chart`: the sidecar meets the `restricted` Pod
+    Security Standard with the pod's context and has a CPU limit (for the
+    quota), and the policy data have the identities of
+    `tests/smoke/auth/matrix.sh`.
+    """
+    manifests = render("-f", str(RESTRICTED_VALUES), "-f", str(AUTH_SMOKE_VALUES))
+    container_ = sidecar(manifests)
+    assert container_ is not None
+    assert (
+        container_["securityContext"].items()
+        >= {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+        }.items()
+    )
+    assert container_["resources"]["limits"]["cpu"] == "500m"
+    pod = deployment(manifests)["spec"]["template"]["spec"]
+    assert (
+        pod["securityContext"].items()
+        >= {
+            "runAsNonRoot": True,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        }.items()
+    )
+    assert policy_data(manifests) == {
+        "entitlement_claim": "eduperson_entitlement",
+        "members": {"values": ["urn:example:tesk-smoke:members"], "prefixes": []},
+        "service_clients": [
+            {"iss": "http://localhost:9000/", "client_id": "tesk-smoke-gateway"}
+        ],
+        "image_prefixes": ["alpine:"],
+        "services": ["uk.ac.ebi.tsc.tesk"],
+    }
+    variables = env(manifests)
+    assert variables["TESK_API_AUTH_ISSUERS_0_JWKSURI"] == (
+        "http://localhost:9000/jwks.json"
+    )
+    assert variables["TESK_API_AUTHZ_DECISIONSERVICE_URL"] == SIDECAR_URL
 
 
 @pytest.mark.parametrize(
@@ -5481,8 +6208,8 @@ HOST = ("--set", "hostName=tes.example.org")
         ((*NO_INGRESS, "--set", "service.type=ClusterIP"), None),
         (("--set", "service.type=NodePort"), "an Ingress and a NodePort Service"),
         (OPENSHIFT, "an Ingress"),
-        (("--set", "auth.mode=auth", "--set", "auth.clientId=client"), None),
-        ((*NO_INGRESS, *OPENSHIFT, "--set", "auth.mode=auth"), None),
+        ((*AUTH, "--set", "auth.clientId=client"), None),
+        ((*NO_INGRESS, *OPENSHIFT, *AUTH), None),
     ],
 )
 def test_notes_noauth_exposed(

@@ -314,14 +314,19 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/*
 Values keys of earlier versions of the chart, which this one no longer
 reads, and what replaces them: the map that holds the old key (empty: the
-top level; nested maps separated by dots), the old key, and the
-replacement. The chart fails if any of them is set
+top level; nested maps separated by dots), the old key, the replacement,
+and optionally the anchor of the section of the upgrade notes
+(docs/upgrading.md) that explains it, if not "Resource names from the
+release name". The chart fails if any of them is set
 (`tesk.checkRemovedValues`), so that they aren't ignored unnoticed; the
 schema (`values.schema.json`) lets them through for that. Besides the keys
 of released charts, the list has `auth.envBasegroup`, a name that the chart
 had on `dev` only, as it would otherwise fall back to the default group.
+The values of the group model and of the service clients of tesk-api 2.0.0
+(`auth.userInfoUri` to `auth.tokenClients`) are gone with tesk-api 2.1.0,
+which refuses their settings; so are their older names.
 Keep in sync (tests/test_chart.py checks it): the removed keys in
-`values.schema.json`, `REMOVED` in tests/test_chart.py and the table in
+`values.schema.json`, `REMOVED` in tests/test_chart.py and the tables in
 docs/upgrading.md.
 */}}
 {{- define "tesk.removedValues" -}}
@@ -340,8 +345,8 @@ docs/upgrading.md.
 - [transfer, wes_base_path, transfer.wesBasePath]
 - [transfer, tes_base_path, transfer.tesBasePath]
 - [transfer, pvc_name, transfer.pvcName]
-- [auth, env_subgroup, auth.envSubgroup]
-- [auth, env_basegroup, auth.envBaseGroup]
+- [auth, env_subgroup, "nothing (the group model is gone: a decision service decides who may create tasks, authz.decisionService)", access-control-of-tesk-api-210]
+- [auth, env_basegroup, "nothing (the group model is gone: a decision service decides who may create tasks, authz.decisionService)", access-control-of-tesk-api-210]
 - [auth, service_info_public, auth.serviceInfoPublic]
 - [auth, client_id, auth.clientId]
 - [auth, client_secret, "nothing (auth.clientSecret, its new name, is deprecated: leave it unset)"]
@@ -351,20 +356,30 @@ docs/upgrading.md.
 - [ingress, tls_secret_name, ingress.tlsSecretName]
 - [tesk.securityContext, enabled, tesk.podSecurityContext and tesk.securityContext (maps; null for none)]
 - [transfer, active, transfer.enabled]
-- [auth, envBasegroup, auth.envBaseGroup]
+- [auth, envBasegroup, "nothing (the group model is gone: a decision service decides who may create tasks, authz.decisionService)", access-control-of-tesk-api-210]
 - [ftp, hostip, ftp.hostIp]
 - [ingress, rules, ingress.enabled]
 - [ingress, ingressClassName, ingress.className]
+- [auth, userInfoUri, "auth.issuers (tesk-api checks tokens against the issuers' keys; auth.issuers[].userinfoUri only serves claims for the decision service)", access-control-of-tesk-api-210]
+- [auth, groups, "nothing (the group model is gone: a decision service decides who may create tasks, authz.decisionService)", access-control-of-tesk-api-210]
+- [auth, envSubgroup, "nothing (the group model is gone: a decision service decides who may create tasks, authz.decisionService)", access-control-of-tesk-api-210]
+- [auth, envBaseGroup, "nothing (the group model is gone: a decision service decides who may create tasks, authz.decisionService)", access-control-of-tesk-api-210]
+- [auth, legacyUserLabels, "nothing (every caller has only the tasks it created; tasks from before tesk-api 2.1.0 belong to nobody)", access-control-of-tesk-api-210]
+- [auth, claim, "authz.decisionService.claims and the policy of the decision service", access-control-of-tesk-api-210]
+- [auth, tokenClients, "auth.issuers[].serviceClients", access-control-of-tesk-api-210]
 {{- end -}}
 
 {{/*
 Fails if the values set keys of `tesk.removedValues` (also to null or
 empty) or `tesk.image` as a string (the old form), listing them with their
-replacements, but not their values; renders nothing otherwise.
+replacements and the sections of the upgrade notes that explain them, but
+not their values; renders nothing otherwise.
 */}}
 {{- define "tesk.checkRemovedValues" -}}
 {{- $values := .Values -}}
+{{- $upgrading := "https://tesk.readthedocs.io/en/latest/upgrading/" -}}
 {{- $found := list -}}
+{{- $unlinked := false -}}
 {{- range include "tesk.removedValues" . | fromYamlArray -}}
 {{- $map := $values -}}
 {{- $prefix := "" -}}
@@ -377,14 +392,25 @@ replacements, but not their values; renders nothing otherwise.
 {{- $prefix = printf "%s." (index . 0) -}}
 {{- end -}}
 {{- if and (kindIs "map" $map) (hasKey $map (index . 1)) -}}
-{{- $found = append $found (printf "%s%s: use %s" $prefix (index . 1) (index . 2)) -}}
+{{- $line := printf "%s%s: use %s" $prefix (index . 1) (index . 2) -}}
+{{- if gt (len .) 3 -}}
+{{- $line = printf "%s (see %s#%s)" $line $upgrading (index . 3) -}}
+{{- else -}}
+{{- $unlinked = true -}}
+{{- end -}}
+{{- $found = append $found $line -}}
 {{- end -}}
 {{- end -}}
 {{- if and (kindIs "map" $values.tesk) (kindIs "string" $values.tesk.image) -}}
 {{- $found = append $found "tesk.image (a string): use tesk.image.repository and tesk.image.tag" -}}
+{{- $unlinked = true -}}
 {{- end -}}
 {{- if $found -}}
-{{- fail (printf "\n\nThe values use keys that this chart no longer reads. Rename them (see\nhttps://tesk.readthedocs.io/en/latest/upgrading/#resource-names-from-the-release-name):\n  - %s\n" (join "\n  - " $found)) -}}
+{{- $how := "as each line says" -}}
+{{- if $unlinked -}}
+{{- $how = printf "(see\n%s#resource-names-from-the-release-name)" $upgrading -}}
+{{- end -}}
+{{- fail (printf "\n\nThe values use keys that this chart no longer reads. Rename or remove them %s:\n  - %s\n" $how (join "\n  - " $found)) -}}
 {{- end -}}
 {{- end -}}
 
@@ -497,15 +523,6 @@ reports a task whose executor wasn't scheduled in time as COMPLETE instead
 of SYSTEM_ERROR. Set it only with a tesk-api image newer than 1.1; see
 https://tesk.readthedocs.io/en/latest/deployment/#tasks-that-cant-be-scheduled
 {{- end }}
-{{- /* tesk-api before 1.2.0 ignores the legacy creator labels setting,
-which the chart only passes on with mode auth */ -}}
-{{- $oldApi := include "tesk.apiBefore" (dict "root" . "version" "1.2.0") -}}
-{{- if and (eq (toString .Values.auth.mode) "auth") (eq (toString .Values.auth.legacyUserLabels) "true") $oldApi }}
-
-WARNING: auth.legacyUserLabels is on, but tesk-api {{ $apiTag }} (tesk.image.tag)
-ignores it. It is for tesk-api 1.2.0 or later; see
-https://tesk.readthedocs.io/en/latest/deployment/#tasks-created-before-tesk-api-120
-{{- end }}
 {{- /* tesk-api before 2.0.0 ignores the CORS origins (tesk-api#195) */ -}}
 {{- if and (dig "cors" "allowedOrigins" list .Values.tesk) (include "tesk.apiBefore" (dict "root" . "version" "2.0.0")) }}
 
@@ -615,22 +632,51 @@ WARNING: tesk.filerHttpTimeout is set, but {{ join " and " $oldImages }} {{ tern
 v0.10.6 or older, which ignores it: HTTP(S) requests of the filer have no
 timeout, as before. Use images newer than v0.10.6.
 {{- end }}
-{{- /* auth.envBaseGroup replaces the parent group and the subgroup in
-tesk-api */ -}}
-{{- if and (include "tesk.isSet" (dig "groups" "parentGroup" "" .Values.auth)) (include "tesk.isSet" .Values.auth.envBaseGroup) }}
+{{- /* Service clients whose tokens are accepted for any audience (with
+mode auth, where the chart passes them on), by client ID */ -}}
+{{- if eq (toString .Values.auth.mode) "auth" -}}
+{{- $anyAudience := list -}}
+{{- range $i, $issuer := default list .Values.auth.issuers -}}
+{{- range $j, $client := default list (default dict $issuer).serviceClients -}}
+{{- if eq (lower (toString (default dict $client).allowAnyAudience)) "true" -}}
+{{- $key := printf "auth.issuers[%d].serviceClients[%d].clientId" $i $j -}}
+{{- $anyAudience = append $anyAudience (trim (include "tesk.text" (dict "value" $client.clientId "key" $key))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $anyAudience }}
 
-WARNING: auth.groups.parentGroup is set, but tesk-api ignores it, as
-auth.envBaseGroup is set too, which replaces it and auth.envSubgroup. Set
-auth.envBaseGroup to the full name of the environment group, or set it to
-"" to use auth.groups.parentGroup and auth.envSubgroup; see
-https://tesk.readthedocs.io/en/latest/deployment/#ls-login-and-other-providers
+WARNING: auth.issuers lists service clients with allowAnyAudience: true
+({{ join ", " $anyAudience }}). tesk-api accepts their tokens whatever their
+audience, also tokens meant for other services, so a token leaked from or
+replayed by another service can run tasks here. Use it for testing or
+while setting up a federation only; see
+https://tesk.readthedocs.io/en/latest/deployment/#tokens-of-services
 {{- end }}
-{{- /* tesk-api sends every request's token to the user info endpoint */ -}}
-{{- if hasPrefix "http://" (toString (default "" .Values.auth.userInfoUri)) }}
+{{- end }}
+{{- /* The tes-authz sidecar's policy data lets nobody create tasks: no
+entitlements and no service clients */ -}}
+{{- if include "tesk.authzDeploy" . -}}
+{{- $clients := list -}}
+{{- range $issuer := default list .Values.auth.issuers -}}
+{{- $clients = concat $clients (default list (default dict $issuer).serviceClients) -}}
+{{- end -}}
+{{- $serviceInfo := default dict .Values.serviceInfo -}}
+{{- if and (include "tesk.isSet" $serviceInfo.existingConfigMap) (eq (toString $serviceInfo.id) "uk.ac.ebi.tsc.tesk") }}
 
-WARNING: auth.userInfoUri is an http:// URL: tesk-api sends the access token
-of every request to it unencrypted. Use https://, unless the endpoint is
-reached only within a trusted network (e.g., a provider in the cluster).
+WARNING: serviceInfo.id is the chart's default, but the service info comes
+from serviceInfo.existingConfigMap. The tes-authz sidecar lets callers
+create tasks only for serviceInfo.id, so set it to the ID in your
+ConfigMap, or callers get 403 on creating tasks.
+{{- end }}
+{{- if not (or (default dict (default dict .Values.authz).policy).createEntitlements $clients) }}
+
+WARNING: the decision service (the tes-authz sidecar) lets nobody create
+tasks: authz.policy.createEntitlements is empty, and auth.issuers lists no
+serviceClients. Callers get 403 on creating tasks. List the entitlements
+of those who may create tasks; see
+https://tesk.readthedocs.io/en/latest/deployment/#decision-service
+{{- end }}
 {{- end }}
 {{- /* What exposes the API outside the cluster: the Ingress, the
 OpenShift Route (as in openshift/oc-route.yaml) and a NodePort or
@@ -774,13 +820,9 @@ file. Decimals lose trailing zeros (1.10 is 1.1).
 Takes the value (`value`) and its key (`key`), for the errors.
 */}}
 {{- define "tesk.yamlText" -}}
-{{- $value := .value -}}
-{{- $text := toString $value -}}
-{{- if and (kindIs "float64" $value) (eq (floor $value) $value) -}}
-{{- if not (and (lt $value 9007199254740992.0) (gt $value -9007199254740992.0)) -}}
-{{- fail (printf "%s is a number too large to be exact: quote it in the values file or use --set-string" .key) -}}
-{{- end -}}
-{{- $text = printf "%.0f" $value -}}
+{{- $text := toString .value -}}
+{{- if not (kindIs "invalid" .value) -}}
+{{- $text = include "tesk.text" . -}}
 {{- end -}}
 {{- if regexMatch "[\u0080-\u0084\u0086-\u009f\ufffe\uffff]" $text -}}
 {{- fail (printf "%s has a control character that YAML doesn't allow (U+0080 to U+009F but U+0085, U+FFFE or U+FFFF)" .key) -}}
@@ -829,15 +871,15 @@ A secret value as a quoted YAML string. Helm parses numbers in values
 files as floats, which Go renders in scientific notation from 1e21 (and
 rounds above 2^53); whole numbers up to 2^53 are rendered as written, and
 larger ones fail: quote them in the values file (e.g., `"12345678901234567890"`)
-or set them with `--set-string`. Also used for the provider and group values
-under `auth`, which tesk-api compares as text.
+or set them with `--set-string`. Also used for the Swagger UI's provider
+values under `auth.swaggerOauth`, which tesk-api reads as text.
 */}}
 {{- define "tesk.secretValue" -}}
 {{- if and (kindIs "float64" .) (eq (floor .) .) -}}
 {{- if and (lt . 9007199254740992.0) (gt . -9007199254740992.0) -}}
 {{- printf "%.0f" . | quote -}}
 {{- else -}}
-{{- fail "a value (a secret, or a provider or group value under auth) is a number too large to be exact: quote it in the values file or use --set-string" -}}
+{{- fail "a value (a secret, or a value of auth.swaggerOauth) is a number too large to be exact: quote it in the values file or use --set-string" -}}
 {{- end -}}
 {{- else -}}
 {{- quote . -}}
@@ -845,115 +887,430 @@ under `auth`, which tesk-api compares as text.
 {{- end -}}
 
 {{/*
-The environment variables of tesk-api's tokens of allow-listed clients
-(`auth.tokenClients`), as YAML entries of `env`, or nothing if the setting
-is off. The names of the variables are only here.
-
-Fails, also if the setting is off, on values of the form of chart 0.4.0
-(a shared `audience` or `allowAnyAudience: true`, or `clients` as a
-non-empty list), which the schema lets through for that, so that they
-aren't ignored unnoticed (tesk-api#215); that form's defaults pass.
-
-If it is on, fails without mode auth (noauth leaves all endpoints open, so
-no token would be checked), without an issuer or a client, with tesk-api
-before 2.1.0 (`tesk.apiBefore`; 2.0.0 reads the clients in another form and
-doesn't start without it, earlier versions ignore the setting), and on what
-tesk-api 2.1.0 refuses at startup: a blank or duplicate client ID (after
-trimming), a client without audiences (unless `allowAnyAudience` is true),
-with a blank audience, or with both. The clients go to tesk-api as one JSON
-object, client ID to {"audiences": [...]} or {"allowAnyAudience": true},
-with IDs and audiences trimmed (Go's notion of whitespace, which differs
-from Java's in rare characters, e.g., NBSP and U+001C: either way, such a
-value is refused, by the chart or by tesk-api); null clients are left out,
-as null removes a key in Helm. Empty or null optional keys (and a blank
-claim) leave tesk-api's defaults: the JWKS URI from the issuer's discovery
-document, the claim client_id, the type at+jwt required and `sub` required
-to be the client ID.
+A value as text, unquoted: empty for null; whole numbers, which Helm reads
+from values files as floats, as written (e.g., 12345678, not
+1.2345678e+07) up to 2^53, failing above, where they would be rounded
+(quote them in the values file). Takes the value (`value`) and its key
+(`key`), for the errors.
 */}}
-{{- define "tesk.tokenClientsEnv" -}}
-{{- $tokenClients := default dict .Values.auth.tokenClients -}}
-{{- $upgrading := "https://tesk.readthedocs.io/en/latest/upgrading/#audiences-per-client-of-tokenclients" -}}
-{{- /* The defaults of chart 0.4.0 (an empty audience, allowAnyAudience
-false, no clients) pass, also when null: `helm upgrade --reuse-values`
-renders with the old release's defaults, and the chart never renders the
-variables of tesk-api 2.0.0 */ -}}
-{{- $removed := list -}}
-{{- if include "tesk.isSet" $tokenClients.audience -}}
-{{- $removed = append $removed "auth.tokenClients.audience" -}}
+{{- define "tesk.text" -}}
+{{- $value := .value -}}
+{{- if and (kindIs "float64" $value) (eq (floor $value) $value) -}}
+{{- if not (and (lt $value 9007199254740992.0) (gt $value -9007199254740992.0)) -}}
+{{- fail (printf "%s is a number too large to be exact: quote it in the values file or use --set-string" .key) -}}
 {{- end -}}
-{{- if eq (toString $tokenClients.allowAnyAudience) "true" -}}
-{{- $removed = append $removed "auth.tokenClients.allowAnyAudience" -}}
+{{- printf "%.0f" $value -}}
+{{- else if not (kindIs "invalid" $value) -}}
+{{- toString $value -}}
 {{- end -}}
-{{- /* The clients as a map; the empty list of chart 0.4.0 counts as none */ -}}
-{{- $clientsMap := $tokenClients.clients -}}
-{{- if kindIs "slice" $clientsMap -}}
-{{- if $clientsMap -}}
-{{- $removed = append $removed "auth.tokenClients.clients (a list)" -}}
 {{- end -}}
-{{- $clientsMap = dict -}}
+
+{{/*
+A whole number of the access control (`auth`, `authz`) as tesk-api reads
+it: empty if unset (null or empty); fails on anything but a whole number
+from `minimum` to `maximum` (a number, or a string of digits), naming the
+key (`key`), as tesk-api wouldn't start with it, also without the schema.
+Numbers from values files are floats, rendered as integers; strings of
+digits lose their leading zeros. Takes `value`, `key`, `minimum` and
+`maximum` (up to 2147483647).
+*/}}
+{{- define "tesk.wholeNumber" -}}
+{{- $value := .value -}}
+{{- if include "tesk.isSet" $value -}}
+{{- $digits := "" -}}
+{{- if kindIs "string" $value -}}
+{{- $digits = $value -}}
+{{- else if and (or (kindIs "int" $value) (kindIs "int64" $value) (kindIs "float64" $value)) (eq (float64 $value) (floor $value)) (ge (float64 $value) 0.0) (lt (float64 $value) 1e10) -}}
+{{- $digits = printf "%d" ($value | int64) -}}
 {{- end -}}
-{{- if $removed -}}
-{{- fail (printf "\n\nThe values use the form of auth.tokenClients of chart 0.4.0, which tesk-api 2.1.0\nrefuses. Make auth.tokenClients.clients a map from client ID to {audiences: [...]}\n(or {allowAnyAudience: true}), and remove (see %s):\n  - %s\n" $upgrading (join "\n  - " $removed)) -}}
+{{- $digits = regexReplaceAll "^0+([0-9])" $digits "${1}" -}}
+{{- if or (not (regexMatch "^[0-9]{1,10}$" $digits)) (lt (int64 $digits) (int64 .minimum)) (gt (int64 $digits) (int64 .maximum)) -}}
+{{- fail (printf "%s must be a whole number from %d to %d, not %q" .key (int64 .minimum) (int64 .maximum) (toString $value)) -}}
 {{- end -}}
-{{- if eq (toString $tokenClients.enabled) "true" -}}
-{{- if ne (toString .Values.auth.mode) "auth" -}}
-{{- fail (printf "auth.tokenClients.enabled needs auth.mode auth, not %q" (toString .Values.auth.mode)) -}}
+{{- $digits -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+The Secret with the decision service's credential
+(`authz.decisionService.credentialSecret.name`), trimmed, with mode auth;
+empty otherwise.
+*/}}
+{{- define "tesk.authzCredentialSecret" -}}
+{{- if eq (toString .Values.auth.mode) "auth" -}}
+{{- $decision := default dict (default dict .Values.authz).decisionService -}}
+{{- $secret := default dict $decision.credentialSecret -}}
+{{- trim (toString (default "" $secret.name)) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The environment variables of the access control of tesk-api 2.1.0 and
+later, as YAML entries of `env`: `auth.*` as `TESK_API_AUTH_*`, `authz.*` as
+`TESK_API_AUTHZ_*`, lists as numbered variables (`..._0`, `..._1`), with
+mode auth only. With mode noauth, nothing: tesk-api refuses the settings of
+the decision service then, and checks no tokens (the chart's default
+`authz.decisionService.claims` is left out too). The names of the variables
+are only here (and the credential's path, `tesk.authzCredentialPath`).
+
+With mode noauth, fails if `auth.issuers` or `authz.decisionService.url`
+is set, which suggests that mode auth is meant. With mode auth, fails with
+tesk-api before 2.1.0 (`tesk.apiBefore`), which has the group model and
+doesn't start with these settings, without an issuer or a decision
+service, and on what tesk-api 2.1.0 refuses at startup: an issuer without
+`url`, or without `audiences` and `serviceClients`, an issuer listed twice,
+a blank audience, claim or client ID, a client listed twice for one
+issuer (after trimming), operations without create, and whole numbers out
+of range. The schema checks the URLs (https, or http to localhost), the
+algorithms, the operations and the failure modes. Values that YAML reads as
+numbers or booleans are passed on as text (`tesk.text`); blank optional
+values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`) leave
+tesk-api's defaults.
+
+The decision service is the tes-authz sidecar (`tesk.authzDeploy`), at its
+loopback URL (`tesk.authzSidecarUrl`); then the chart fails if
+`authz.decisionService.url` or a credential is set, which are for an
+external decision service. Without the sidecar, it fails without
+`authz.decisionService.url`, and if the sidecar's policy data
+(`authz.policy.createEntitlements`, `imagePrefixes`) is set, which would
+have no effect.
+*/}}
+{{- define "tesk.authEnv" -}}
+{{- $auth := default dict .Values.auth -}}
+{{- $authz := default dict .Values.authz -}}
+{{- $decision := default dict $authz.decisionService -}}
+{{- $issuers := default list $auth.issuers -}}
+{{- $mode := toString $auth.mode -}}
+{{- $guide := "https://tesk.readthedocs.io/en/latest/deployment/#authentication-and-authorisation" -}}
+{{- if ne $mode "auth" -}}
+{{- if $issuers -}}
+{{- fail (printf "auth.issuers needs auth.mode auth, not %q: with noauth, all endpoints are open and tesk-api checks no token" $mode) -}}
+{{- end -}}
+{{- if include "tesk.isSet" $decision.url -}}
+{{- fail (printf "authz.decisionService.url needs auth.mode auth, not %q: tesk-api refuses the settings of the decision service without authentication" $mode) -}}
+{{- end -}}
+{{- else -}}
 {{- if include "tesk.apiBefore" (dict "root" . "version" "2.1.0") -}}
-{{- fail (printf "auth.tokenClients needs tesk-api 2.1.0 or later, not %s (tesk.image.tag): tesk-api 2.0.0 reads the clients in another form and doesn't start without it, and earlier versions ignore the setting. Upgrade tesk-api, or turn auth.tokenClients off; see %s" (include "tesk.apiImageTag" .) $upgrading) -}}
+{{- fail (printf "auth.mode auth needs tesk-api 2.1.0 or later, not %s (tesk.image.tag): the chart renders the access control of tesk-api 2.1.0 (issuers and a decision service), which earlier versions don't have. Upgrade tesk-api, or keep chart 0.4.0 for tesk-api 2.0.0; see %s" (include "tesk.apiImageTag" .) $guide) -}}
+{{- end -}}
+{{- if not $issuers -}}
+{{- fail (printf "auth.mode auth needs at least one issuer in auth.issuers (its url, and audiences or serviceClients), as tesk-api doesn't start without one; see %s" $guide) -}}
+{{- end -}}
+{{- /* Each variable as [name, value, key of the value] */ -}}
+{{- $variables := list -}}
+{{- $urls := dict -}}
+{{- range $i, $issuer := $issuers -}}
+{{- $key := printf "auth.issuers[%d]" $i -}}
+{{- $prefix := printf "TESK_API_AUTH_ISSUERS_%d_" $i -}}
+{{- $url := trim (include "tesk.text" (dict "value" $issuer.url "key" (printf "%s.url" $key))) -}}
+{{- if not $url -}}
+{{- fail (printf "%s.url must be set: the issuer, exactly as in the tokens' iss" $key) -}}
+{{- end -}}
+{{- if hasKey $urls $url -}}
+{{- fail (printf "auth.issuers lists %s twice" $url) -}}
+{{- end -}}
+{{- $_ := set $urls $url true -}}
+{{- $variables = append $variables (list (printf "%sURL" $prefix) $url (printf "%s.url" $key)) -}}
+{{- range $name, $suffix := dict "jwksUri" "JWKSURI" "userinfoUri" "USERINFOURI" "clientClaim" "CLIENTCLAIM" -}}
+{{- $valueKey := printf "%s.%s" $key $name -}}
+{{- with trim (include "tesk.text" (dict "value" (get $issuer $name) "key" $valueKey)) -}}
+{{- $variables = append $variables (list (printf "%s%s" $prefix $suffix) . $valueKey) -}}
+{{- end -}}
+{{- end -}}
+{{- $audiences := default list $issuer.audiences -}}
+{{- range $k, $audience := $audiences -}}
+{{- $valueKey := printf "%s.audiences[%d]" $key $k -}}
+{{- $text := trim (include "tesk.text" (dict "value" $audience "key" $valueKey)) -}}
+{{- if not $text -}}
+{{- fail (printf "%s.audiences has a blank value" $key) -}}
+{{- end -}}
+{{- $variables = append $variables (list (printf "%sAUDIENCES_%d" $prefix $k) $text $valueKey) -}}
 {{- end -}}
 {{- $clients := dict -}}
-{{- range $key, $settings := default dict $clientsMap -}}
-{{- if not (kindIs "invalid" $settings) -}}
-{{- $id := trim $key -}}
+{{- range $j, $client := default list $issuer.serviceClients -}}
+{{- $clientKey := printf "%s.serviceClients[%d]" $key $j -}}
+{{- $client = default dict $client -}}
+{{- $id := trim (include "tesk.text" (dict "value" $client.clientId "key" (printf "%s.clientId" $clientKey))) -}}
 {{- if not $id -}}
-{{- fail "auth.tokenClients.clients has a blank client ID" -}}
+{{- fail (printf "%s.clientId must be set" $clientKey) -}}
 {{- end -}}
 {{- if hasKey $clients $id -}}
-{{- fail (printf "auth.tokenClients.clients has client %q twice (after trimming)" $id) -}}
+{{- fail (printf "%s.serviceClients lists %q twice (after trimming)" $key $id) -}}
 {{- end -}}
-{{- $audiences := list -}}
-{{- range (default list $settings.audiences) -}}
-{{- $audience := trim (toString .) -}}
-{{- if not $audience -}}
-{{- fail (printf "auth.tokenClients.clients: client %q has a blank audience" $id) -}}
-{{- end -}}
-{{- $audiences = append $audiences $audience -}}
-{{- end -}}
-{{- $anyAudience := eq (toString $settings.allowAnyAudience) "true" -}}
-{{- if and $anyAudience $audiences -}}
-{{- fail (printf "auth.tokenClients.clients: client %q has both audiences and allowAnyAudience: true; keep one of them" $id) -}}
-{{- end -}}
-{{- /* Without audiences, tokens that the client got for other services
-would be accepted too: only on purpose */ -}}
-{{- if not (or $anyAudience $audiences) -}}
-{{- fail (printf "auth.tokenClients.clients: client %q needs audiences (a non-empty list), or allowAnyAudience: true to accept its tokens for any audience" $id) -}}
-{{- end -}}
-{{- $_ := set $clients $id (ternary (dict "allowAnyAudience" true) (dict "audiences" $audiences) $anyAudience) -}}
+{{- $_ := set $clients $id true -}}
+{{- $variables = append $variables (list (printf "%sSERVICECLIENTS_%d_CLIENTID" $prefix $j) $id (printf "%s.clientId" $clientKey)) -}}
+{{- if eq (lower (toString $client.allowAnyAudience)) "true" -}}
+{{- $variables = append $variables (list (printf "%sSERVICECLIENTS_%d_ALLOWANYAUDIENCE" $prefix $j) "true" (printf "%s.allowAnyAudience" $clientKey)) -}}
 {{- end -}}
 {{- end -}}
-{{- if or (not (include "tesk.isSet" $tokenClients.issuer)) (not $clients) -}}
-{{- fail "auth.tokenClients.enabled needs auth.tokenClients.issuer and at least one client in auth.tokenClients.clients" -}}
+{{- if not (or $audiences $clients) -}}
+{{- fail (printf "%s needs audiences (the client IDs of the front ends of users) or serviceClients, or both" $key) -}}
 {{- end -}}
-{{- $flags := dict -}}
-{{- range $key := list "requireAtJwt" "requireClientSubject" -}}
-{{- $value := index $tokenClients $key -}}
-{{- $_ := set $flags $key (ternary "" (lower (toString $value)) (kindIs "invalid" $value)) -}}
 {{- end -}}
-{{- $variables := list
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_ENABLED" "true")
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_ISSUER" $tokenClients.issuer)
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_JWKS_URI" $tokenClients.jwksUri)
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENT_CLAIM" (trim (toString (default "" $tokenClients.claim))))
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_CLIENTS" (toJson $clients))
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_REQUIRE_ACCESS_TOKEN_TYPE" $flags.requireAtJwt)
-  (list "TESK_API_AUTHORISATION_SERVICE_CLIENTS_REQUIRE_CLIENT_SUBJECT" $flags.requireClientSubject) -}}
+{{- range $k, $algorithm := default list $auth.algorithms -}}
+{{- $variables = append $variables (list (printf "TESK_API_AUTH_ALGORITHMS_%d" $k) (toString $algorithm) (printf "auth.algorithms[%d]" $k)) -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $auth.requireAccessTokenType) -}}
+{{- $variables = append $variables (list "TESK_API_AUTH_REQUIRE_ACCESS_TOKEN_TYPE" (lower (toString $auth.requireAccessTokenType)) "auth.requireAccessTokenType") -}}
+{{- end -}}
+{{- range $setting := list
+  (list "clockSkewSeconds" "TESK_API_AUTH_CLOCK_SKEW_SECONDS" 0 2147483647)
+  (list "maxTokenAgeSeconds" "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS" 1 2147483647)
+  (list "timeoutSeconds" "TESK_API_AUTH_TIMEOUT_SECONDS" 1 60) -}}
+{{- $valueKey := printf "auth.%s" (index $setting 0) -}}
+{{- with include "tesk.wholeNumber" (dict "value" (get $auth (index $setting 0)) "key" $valueKey "minimum" (index $setting 2) "maximum" (index $setting 3)) -}}
+{{- $variables = append $variables (list (index $setting 1) . $valueKey) -}}
+{{- end -}}
+{{- end -}}
+{{- with trim (toString (default "" $auth.tokenValidator)) -}}
+{{- $variables = append $variables (list "TESK_API_AUTH_TOKEN_VALIDATOR" . "auth.tokenValidator") -}}
+{{- end -}}
+{{- $decisionUrl := trim (toString (default "" $decision.url)) -}}
+{{- if include "tesk.authzDeploy" . -}}
+{{- if $decisionUrl -}}
+{{- fail (printf "authz.decisionService.url is set, but the chart runs tes-authz as a sidecar (authz.deploy.enabled), whose URL it sets: set authz.deploy.enabled false for an external decision service, or leave the URL empty; see %s" $guide) -}}
+{{- end -}}
+{{- if include "tesk.authzCredentialSecret" . -}}
+{{- fail (printf "authz.decisionService.credentialSecret is set, but the chart runs tes-authz as a sidecar (authz.deploy.enabled), which only its own pod reaches and which takes no credential: leave the Secret's name empty, or set authz.deploy.enabled false for an external decision service; see %s" $guide) -}}
+{{- end -}}
+{{- $decisionUrl = include "tesk.authzSidecarUrl" . -}}
+{{- else -}}
+{{- if not $decisionUrl -}}
+{{- fail (printf "auth.mode auth with authz.deploy.enabled false needs authz.decisionService.url: an external decision service (OpenID AuthZEN, e.g., tes-authz) decides who may create tasks, and tesk-api doesn't start without one; see %s" $guide) -}}
+{{- end -}}
+{{- $policy := default dict $authz.policy -}}
+{{- range $key := list "createEntitlements" "imagePrefixes" -}}
+{{- if get $policy $key -}}
+{{- fail (printf "authz.policy.%s is set, but the chart runs no tes-authz sidecar (authz.deploy.enabled false): it is the sidecar's policy data; set the policy of your external decision service there instead" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $variables = append $variables (list "TESK_API_AUTHZ_DECISIONSERVICE_URL" $decisionUrl "authz.decisionService.url") -}}
+{{- with include "tesk.wholeNumber" (dict "value" $decision.timeoutSeconds "key" "authz.decisionService.timeoutSeconds" "minimum" 1 "maximum" 60) -}}
+{{- $variables = append $variables (list "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT" . "authz.decisionService.timeoutSeconds") -}}
+{{- end -}}
+{{- range $k, $claim := default list $decision.claims -}}
+{{- $valueKey := printf "authz.decisionService.claims[%d]" $k -}}
+{{- $text := trim (include "tesk.text" (dict "value" $claim "key" $valueKey)) -}}
+{{- if not $text -}}
+{{- fail "authz.decisionService.claims has a blank value" -}}
+{{- end -}}
+{{- $variables = append $variables (list (printf "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_%d" $k) $text $valueKey) -}}
+{{- end -}}
+{{- if include "tesk.authzCredentialSecret" . -}}
+{{- $variables = append $variables (list "TESK_API_AUTHZ_DECISIONSERVICE_CREDENTIALFILE" (include "tesk.authzCredentialPath" .) "authz.decisionService.credentialSecret") -}}
+{{- end -}}
+{{- $operations := list -}}
+{{- range $k, $operation := default list $authz.operations -}}
+{{- $operations = append $operations (toString $operation) -}}
+{{- $variables = append $variables (list (printf "TESK_API_AUTHZ_OPERATIONS_%d" $k) (toString $operation) (printf "authz.operations[%d]" $k)) -}}
+{{- end -}}
+{{- if and $operations (not (has "create" $operations)) -}}
+{{- fail (printf "authz.operations must include create, not only %s: tesk-api has no rule of its own for who may create tasks" (join ", " $operations)) -}}
+{{- end -}}
+{{- range $operation, $failure := default dict $authz.failure -}}
+{{- if include "tesk.isSet" $failure -}}
+{{- $variables = append $variables (list (printf "TESK_API_AUTHZ_FAILURE_%s" (upper $operation)) (toString $failure) (printf "authz.failure.%s" $operation)) -}}
+{{- end -}}
+{{- end -}}
 {{- range $variables }}
-{{- if include "tesk.isSet" (index . 1) }}
 - name: {{ index . 0 }}
-  value: {{ include "tesk.secretValue" (index . 1) }}
+  value: {{ include "tesk.yamlText" (dict "value" (index . 1) "key" (index . 2)) }}
 {{- end }}
-{{- end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The path of the decision service's credential in the API's container, at
+which the chart mounts it (`tesk.authzCredentialSecret`).
+*/}}
+{{- define "tesk.authzCredentialPath" -}}
+/etc/tesk/authz/credential
+{{- end -}}
+
+{{/*
+"true" if the chart runs tes-authz as a sidecar of the API's pod: with
+mode auth and `authz.deploy.enabled` (true by default); empty otherwise.
+*/}}
+{{- define "tesk.authzDeploy" -}}
+{{- if eq (toString .Values.auth.mode) "auth" -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
+{{- if ne (toString (dig "enabled" true $deploy)) "false" -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "tesk.authzPolicyName" -}}
+{{- include "tesk.fullname" . }}-authz-policy
+{{- end -}}
+
+{{/*
+The ports of the tes-authz sidecar (`authz.deploy.port` and `opaPort`), as
+JSON (`port`, `opaPort`). Fails if they are the same, or one of them is
+the API's port (`tesk.port`): the containers of a pod share its ports, so
+the sidecar or the API wouldn't start.
+*/}}
+{{- define "tesk.authzPorts" -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
+{{- $port := int64 (include "tesk.wholeNumber" (dict "value" (default 8090 $deploy.port) "key" "authz.deploy.port" "minimum" 1 "maximum" 65535)) -}}
+{{- $opaPort := int64 (include "tesk.wholeNumber" (dict "value" (default 8181 $deploy.opaPort) "key" "authz.deploy.opaPort" "minimum" 1 "maximum" 65535)) -}}
+{{- $apiPort := int64 .Values.tesk.port -}}
+{{- if eq $port $opaPort -}}
+{{- fail (printf "authz.deploy.port and authz.deploy.opaPort are both %d: the sidecar needs two ports" $port) -}}
+{{- end -}}
+{{- range $key, $value := dict "port" $port "opaPort" $opaPort -}}
+{{- if eq $value $apiPort -}}
+{{- fail (printf "authz.deploy.%s is %d, the API's port (tesk.port): the containers of a pod share its ports" $key $value) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (dict "port" $port "opaPort" $opaPort) -}}
+{{- end -}}
+
+{{/*
+The URL of the tes-authz sidecar's AuthZEN evaluation endpoint, on the
+pod's loopback (127.0.0.1, where the sidecar listens; not `localhost`,
+which may resolve to ::1 first).
+*/}}
+{{- define "tesk.authzSidecarUrl" -}}
+{{- $ports := include "tesk.authzPorts" . | fromJson -}}
+{{- printf "http://127.0.0.1:%d/access/v1/evaluation" (int64 $ports.port) -}}
+{{- end -}}
+
+{{/*
+A value of `authz.policy` or of an issuer for the policy data of the
+tes-authz sidecar, as text, trimmed: non-blank printable ASCII without
+spaces, as tes-authz accepts in its policy data (it denies every request
+for data with other identifiers, and exits for empty prefixes). Takes
+`value` and `key`; fails on other values, naming the key.
+*/}}
+{{- define "tesk.authzPolicyText" -}}
+{{- $text := trim (include "tesk.text" (dict "value" .value "key" .key)) -}}
+{{- if not (regexMatch "^[!-~]+$" $text) -}}
+{{- fail (printf "%s must be non-blank printable ASCII without spaces (for the policy data of tes-authz), not %q" .key $text) -}}
+{{- end -}}
+{{- $text -}}
+{{- end -}}
+
+{{/*
+The policy data of the tes-authz sidecar, as JSON, in the format of
+tes-authz's reference policy (`service/reference-policy.json` of tes-authz
+0.1.0): the entitlements of `authz.policy.createEntitlements` as exact
+`members.values` (no prefixes), the service clients of `auth.issuers`
+(`service_clients`: each issuer's URL and client ID, trimmed as tesk-api
+trims them), `authz.policy.imagePrefixes`, and the service info's ID
+(`services`), which tesk-api sends as `service_id` (with
+`serviceInfo.existingConfigMap`, `serviceInfo.id` must be the ID in that
+ConfigMap). Fails on blank values, on spaces around `serviceInfo.id`
+(which the service info keeps), and if `createEntitlements` is set but
+its claim isn't one of `authz.decisionService.claims`, which are the only
+claims that tesk-api sends.
+*/}}
+{{- define "tesk.authzPolicyData" -}}
+{{- $authz := default dict .Values.authz -}}
+{{- $policy := default dict $authz.policy -}}
+{{- $claim := include "tesk.authzPolicyText" (dict "value" (default "eduperson_entitlement" $policy.entitlementClaim) "key" "authz.policy.entitlementClaim") -}}
+{{- $entitlements := list -}}
+{{- range $k, $value := default list $policy.createEntitlements -}}
+{{- $entitlements = append $entitlements (include "tesk.authzPolicyText" (dict "value" $value "key" (printf "authz.policy.createEntitlements[%d]" $k))) -}}
+{{- end -}}
+{{- if $entitlements -}}
+{{- $claims := list -}}
+{{- range $c := default list (default dict $authz.decisionService).claims -}}
+{{- $claims = append $claims (trim (toString $c)) -}}
+{{- end -}}
+{{- if not (has $claim $claims) -}}
+{{- fail (printf "authz.policy.entitlementClaim %s must be one of authz.decisionService.claims (%s): tesk-api sends only those to the decision service, so no caller would have the entitlements of authz.policy.createEntitlements" $claim (join ", " $claims)) -}}
+{{- end -}}
+{{- end -}}
+{{- $prefixes := list -}}
+{{- range $k, $value := default list $policy.imagePrefixes -}}
+{{- $prefixes = append $prefixes (include "tesk.authzPolicyText" (dict "value" $value "key" (printf "authz.policy.imagePrefixes[%d]" $k))) -}}
+{{- end -}}
+{{- $clients := list -}}
+{{- range $i, $issuer := default list .Values.auth.issuers -}}
+{{- range $j, $client := default list $issuer.serviceClients -}}
+{{- $url := include "tesk.authzPolicyText" (dict "value" $issuer.url "key" (printf "auth.issuers[%d].url" $i)) -}}
+{{- $id := include "tesk.authzPolicyText" (dict "value" (default dict $client).clientId "key" (printf "auth.issuers[%d].serviceClients[%d].clientId" $i $j)) -}}
+{{- $clients = append $clients (dict "iss" $url "client_id" $id) -}}
+{{- end -}}
+{{- end -}}
+{{- $serviceId := include "tesk.text" (dict "value" (default dict .Values.serviceInfo).id "key" "serviceInfo.id") -}}
+{{- if ne $serviceId (trim $serviceId) -}}
+{{- fail (printf "serviceInfo.id has spaces around it (%q), which the service info keeps and tesk-api sends as is, while the tes-authz sidecar's policy data would trim them: remove them" $serviceId) -}}
+{{- end -}}
+{{- $service := include "tesk.authzPolicyText" (dict "value" $serviceId "key" "serviceInfo.id") -}}
+{{- toPrettyJson (dict
+  "entitlement_claim" $claim
+  "members" (dict "values" $entitlements "prefixes" list)
+  "service_clients" $clients
+  "image_prefixes" $prefixes
+  "services" (list $service)) -}}
+{{- end -}}
+
+{{/*
+The tes-authz sidecar's container, as YAML (an entry of `containers`), with
+the sidecar only (`tesk.authzDeploy`); empty otherwise. It listens on the
+pod's loopback only (`TES_AUTHZ_HOST`), where tesk-api reaches it and
+nothing outside the pod does, so it needs no credential, Service or
+NetworkPolicy. Kubelet's HTTP probes can't reach the loopback: the probes
+run in the container and ask the front and OPA for their health with the
+image's Python (as in tes-authz's docs, "As a sidecar"). An empty volume
+hides the pod's service account token from the sidecar. It has no readiness probe, so that the
+API's pod stays ready while the sidecar restarts (getting, listing and
+cancelling tasks don't ask the decision service by default; creating tasks
+gives 503 until it answers again). Its startup probe holds the pod's
+readiness until it has started, so that `helm install --wait` waits for
+it.
+*/}}
+{{- define "tesk.authzSidecar" -}}
+{{- if include "tesk.authzDeploy" . -}}
+{{- $deploy := default dict (default dict .Values.authz).deploy -}}
+{{- $image := default dict $deploy.image -}}
+{{- $tag := include "tesk.text" (dict "value" $image.tag "key" "authz.deploy.image.tag") | trim -}}
+{{- if not $tag -}}
+{{- fail "authz.deploy.image.tag must be set: a release of tes-authz" -}}
+{{- end -}}
+{{- $ports := include "tesk.authzPorts" . | fromJson -}}
+{{- $port := int64 $ports.port -}}
+{{- $opaPort := int64 $ports.opaPort -}}
+{{- $health := printf "import urllib.request as u; [u.urlopen(f'http://127.0.0.1:{p}/health', timeout=2) for p in (%d, %d)]" $port $opaPort -}}
+{{- $probe := dict "exec" (dict "command" (list "python" "-c" $health)) "timeoutSeconds" 5 -}}
+- name: tes-authz
+  image: {{ printf "%s:%s" (default "docker.io/elixircloud/tes-authz" $image.repository) $tag | quote }}
+  {{- with $image.pullPolicy }}
+  imagePullPolicy: {{ . }}
+  {{- end }}
+  env:
+  - name: TES_AUTHZ_HOST
+    value: 127.0.0.1
+  - name: TES_AUTHZ_PORT
+    value: {{ $port | quote }}
+  - name: TES_AUTHZ_OPA_PORT
+    value: {{ $opaPort | quote }}
+  - name: SHIM_BASE_URL
+    value: {{ printf "http://127.0.0.1:%d" $port | quote }}
+  {{- with $deploy.resources }}
+  resources:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $deploy.securityContext }}
+  securityContext:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  startupProbe:
+    {{- toYaml (merge (dict "periodSeconds" 2 "failureThreshold" 30) $probe) | nindent 4 }}
+  livenessProbe:
+    {{- toYaml (merge (dict "periodSeconds" 20 "failureThreshold" 3) $probe) | nindent 4 }}
+  volumeMounts:
+  - name: authz-policy
+    mountPath: /etc/tes-authz
+    readOnly: true
+  # Hides the pod's service account token (the taskmaster's, which may
+  # create jobs): tes-authz doesn't use the Kubernetes API
+  - name: authz-no-token
+    mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+    readOnly: true
 {{- end -}}
 {{- end -}}
 

@@ -146,9 +146,12 @@ jobs:
         uses: ./.github/actions/test-chart
 
   # Installs the chart on a kind cluster and checks the API
-  # (`.github/actions/install-chart`): with the default values, and in a
+  # (`.github/actions/install-chart`): with the default values; in a
   # namespace that enforces the `restricted` Pod Security Standard and has a
-  # CPU quota, with the values for it (`tests/smoke/restricted/`)
+  # CPU quota, with the values for it (`tests/smoke/restricted/`); and there
+  # with `auth.mode: auth`, the tes-authz sidecar and a mock issuer
+  # (`tests/smoke/auth/`), checking the access control, with the chart's
+  # image of tes-authz
   chart-install:
     name: Chart install (${{ matrix.case }})
     runs-on: ubuntu-latest
@@ -156,7 +159,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [default, restricted]
+        case: [default, restricted, auth]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,7 +168,8 @@ jobs:
       - name: Install chart
         uses: ./.github/actions/install-chart
         with:
-          restricted: ${{ matrix.case == 'restricted' }}
+          restricted: ${{ matrix.case != 'default' }}
+          auth: ${{ matrix.case == 'auth' }}
 
   # Builds the docs strictly, as Read the Docs does, with the docs of
   # tesk-api and tesk-core pulled at the commits of `docs-sources.yml`
