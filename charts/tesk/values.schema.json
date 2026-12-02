@@ -729,6 +729,15 @@
           ],
           "description": "How tesk-api validates tokens: jwt (the only one now); empty uses tesk-api's default (jwt)"
         },
+        "taskVisibility": {
+          "enum": [
+            "",
+            "owner",
+            "group",
+            null
+          ],
+          "description": "With mode auth, whose tasks a caller sees: owner (only the tasks that it created) or group (also those of its teams, or all for super admins); empty uses tesk-api's default (owner)"
+        },
         "serviceInfoPublic": {
           "$ref": "#/$defs/scalar",
           "description": "With mode auth, whether GET /service-info answers without a token"

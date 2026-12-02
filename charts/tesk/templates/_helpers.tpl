@@ -953,8 +953,8 @@ the decision service then, and checks no tokens (the chart's default
 `authz.decisionService.claims` is left out too). The names of the variables
 are only here (and the credential's path, `tesk.authzCredentialPath`).
 
-With mode noauth, fails if `auth.issuers` or `authz.decisionService.url`
-is set, which suggests that mode auth is meant. With mode auth, fails with
+With mode noauth, fails if `auth.issuers`, `auth.taskVisibility` or
+`authz.decisionService.url` is set, which suggests that mode auth is meant. With mode auth, fails with
 tesk-api before 2.1.0 (`tesk.apiBefore`), which has the group model and
 doesn't start with these settings, without an issuer or a decision
 service, and on what tesk-api 2.1.0 refuses at startup: an issuer without
@@ -964,7 +964,7 @@ issuer (after trimming), operations without create, and whole numbers out
 of range. The schema checks the URLs (https, or http to localhost), the
 algorithms, the operations and the failure modes. Values that YAML reads as
 numbers or booleans are passed on as text (`tesk.text`); blank optional
-values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`) leave
+values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`, `taskVisibility`) leave
 tesk-api's defaults.
 
 The decision service is the tes-authz sidecar (`tesk.authzDeploy`), at its
@@ -985,6 +985,9 @@ have no effect.
 {{- if ne $mode "auth" -}}
 {{- if $issuers -}}
 {{- fail (printf "auth.issuers needs auth.mode auth, not %q: with noauth, all endpoints are open and tesk-api checks no token" $mode) -}}
+{{- end -}}
+{{- if include "tesk.isSet" $auth.taskVisibility -}}
+{{- fail (printf "auth.taskVisibility needs auth.mode auth, not %q: with noauth, all endpoints are open and tasks have no creators to restrict them to" $mode) -}}
 {{- end -}}
 {{- if include "tesk.isSet" $decision.url -}}
 {{- fail (printf "authz.decisionService.url needs auth.mode auth, not %q: tesk-api refuses the settings of the decision service without authentication" $mode) -}}
@@ -1061,6 +1064,9 @@ have no effect.
 {{- with include "tesk.wholeNumber" (dict "value" (get $auth (index $setting 0)) "key" $valueKey "minimum" (index $setting 2) "maximum" (index $setting 3)) -}}
 {{- $variables = append $variables (list (index $setting 1) . $valueKey) -}}
 {{- end -}}
+{{- end -}}
+{{- with trim (toString (default "" $auth.taskVisibility)) -}}
+{{- $variables = append $variables (list "TESK_API_AUTHORISATION_TASK_VISIBILITY" . "auth.taskVisibility") -}}
 {{- end -}}
 {{- with trim (toString (default "" $auth.tokenValidator)) -}}
 {{- $variables = append $variables (list "TESK_API_AUTH_TOKEN_VALIDATOR" . "auth.tokenValidator") -}}

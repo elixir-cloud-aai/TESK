@@ -325,11 +325,26 @@ AUTH = (
     "--set",
     f"authz.decisionService.url={DECISION_SERVICE}",
 )
-# The prefixes of the variables of the access control of tesk-api 2.1.0
+# The variables of the access control of tesk-api 2.1.0: those with these
+# prefixes, and the task visibility (by its exact name: tesk-api 2.1.0
+# refuses other `TESK_API_AUTHORISATION_*` variables)
 ACCESS_CONTROL = ("TESK_API_AUTH_", "TESK_API_AUTHZ_")
+VISIBILITY = "TESK_API_AUTHORISATION_TASK_VISIBILITY"
 # The prefixes of the variables of tesk-api 2.0.0 that 2.1.0 refuses
 # (`TESK_API_AUTHORISATION_*`) or ignores (the user info endpoint)
 OLD_ACCESS_CONTROL = ("TESK_API_AUTHORISATION_", "SECURITY_OAUTH2_")
+
+
+def is_access_control(name: str) -> bool:
+    """Tell whether a variable belongs to the access control of tesk-api 2.1.0.
+
+    Args:
+        name: The variable's name.
+
+    Returns:
+        Whether it has a prefix of `ACCESS_CONTROL` or is `VISIBILITY`.
+    """
+    return name.startswith(ACCESS_CONTROL) or name == VISIBILITY
 
 
 def access_control(variables: dict[str, Any]) -> dict[str, Any]:
@@ -339,13 +354,9 @@ def access_control(variables: dict[str, Any]) -> dict[str, Any]:
         variables: The variables of the API's container.
 
     Returns:
-        Those of `ACCESS_CONTROL`, by name.
+        Those of `is_access_control`, by name.
     """
-    return {
-        name: value
-        for name, value in variables.items()
-        if name.startswith(ACCESS_CONTROL)
-    }
+    return {name: value for name, value in variables.items() if is_access_control(name)}
 
 
 # `AUTH` as values
@@ -533,8 +544,12 @@ def test_auth_defaults() -> None:
     manifests = render()
     variables = env(manifests)
     assert variables["SPRING_PROFILES_ACTIVE"] == "noauth"
-    assert not [name for name in variables if name.startswith(ACCESS_CONTROL)]
-    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert not [name for name in variables if is_access_control(name)]
+    assert not [
+        name
+        for name in variables
+        if name.startswith(OLD_ACCESS_CONTROL) and not is_access_control(name)
+    ]
     assert VALUES["auth"]["issuers"] == []
     assert VALUES["authz"]["decisionService"]["url"] == ""
     assert VALUES["authz"]["decisionService"]["claims"] == ["eduperson_entitlement"]
@@ -552,7 +567,11 @@ def test_auth_minimal() -> None:
         "TESK_API_AUTHZ_DECISIONSERVICE_URL": DECISION_SERVICE,
         "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
     }
-    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert not [
+        name
+        for name in variables
+        if name.startswith(OLD_ACCESS_CONTROL) and not is_access_control(name)
+    ]
 
 
 # Every value of the access control, each different from tesk-api's
@@ -585,6 +604,7 @@ AUTH_ALL: dict[str, Any] = {
         "maxTokenAgeSeconds": 3600,
         "timeoutSeconds": 5,
         "tokenValidator": "jwt",
+        "taskVisibility": "group",
     },
     "authz": {
         "deploy": {"enabled": False},
@@ -621,6 +641,7 @@ AUTH_ALL_VARIABLES = {
     "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS": "3600",
     "TESK_API_AUTH_TIMEOUT_SECONDS": "5",
     "TESK_API_AUTH_TOKEN_VALIDATOR": "jwt",
+    "TESK_API_AUTHORISATION_TASK_VISIBILITY": "group",
     "TESK_API_AUTHZ_DECISIONSERVICE_URL": "http://127.0.0.1:8181/access/v1/evaluation",
     "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT": "3",
     "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
@@ -1316,6 +1337,7 @@ def test_auth_values_as_text(tmp_path: Path) -> None:
         "        - clientId: 0\n"
         "        - clientId: true\n"
         "  tokenValidator: ''\n"
+        "  taskVisibility: ''\n"
         "authz:\n"
         "  deploy:\n"
         "    enabled: false\n"
@@ -2064,7 +2086,11 @@ def test_auth_migration_example(tmp_path: Path) -> None:
         variables["TESK_API_AUTH_ISSUERS_0_SERVICECLIENTS_0_CLIENTID"]
         == (before["auth"]["tokenClients"]["clients"][0])
     )
-    assert not [name for name in variables if name.startswith(OLD_ACCESS_CONTROL)]
+    assert not [
+        name
+        for name in variables
+        if name.startswith(OLD_ACCESS_CONTROL) and not is_access_control(name)
+    ]
 
 
 def test_resources() -> None:
@@ -3129,6 +3155,49 @@ def test_auth_without_client_secret(args: tuple[str, ...]) -> None:
 def test_service_info_public(args: tuple[str, ...], expected: str | None) -> None:
     """`auth.serviceInfoPublic` is passed on, unless it is null."""
     assert env(render(*args)).get("TESK_API_SERVICE_INFO_PUBLIC") == expected
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ((), None),
+        (("--set", "auth.taskVisibility="), None),
+        (("--set", "auth.taskVisibility=null"), None),
+        (("--set", "auth.taskVisibility=owner"), "owner"),
+        (("--set", "auth.taskVisibility=group"), "group"),
+    ],
+)
+def test_task_visibility(args: tuple[str, ...], expected: str | None) -> None:
+    """`auth.taskVisibility` is passed on with mode auth, unless it is empty.
+
+    Args:
+        args: More `helm template` arguments.
+        expected: The variable's value, or None if it is left out.
+    """
+    variables = env(render(*AUTH, *args))
+    names = [name for name in variables if "VISIBILITY" in name]
+    assert names == ([VISIBILITY] if expected is not None else [])
+    assert variables.get(VISIBILITY) == expected
+
+
+@pytest.mark.parametrize("value", ["everyone", "Group", "1"])
+def test_task_visibility_schema_invalid(value: str) -> None:
+    """The schema rejects a task visibility that isn't `owner` or `group`.
+
+    Args:
+        value: The invalid value.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render(*AUTH, "--set-string", f"auth.taskVisibility={value}")
+    assert "values don't meet the specifications of the schema" in error.value.stderr
+
+
+def test_task_visibility_noauth() -> None:
+    """With mode noauth, a task visibility fails: nobody has tasks of their own."""
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--set", "auth.taskVisibility=group")
+    assert "auth.taskVisibility needs auth.mode auth" in error.value.stderr
+    assert VISIBILITY not in env(render("--set", "auth.taskVisibility="))
 
 
 CORS = "TESK_API_CORS_ALLOWED_ORIGINS"
