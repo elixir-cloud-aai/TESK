@@ -58,6 +58,20 @@ deployment of the chart:
   taskmaster's and the filer's tags must stay the same release. A digest
   in `tesk.image.tag` is left out of the service info's `version`.
 
+### OAuth client ID: empty if unset, restarts on changes
+
+With `auth.mode: auth` and no `auth.clientId`, the Secret
+`<prefix>-oauth-client` now holds an empty `id`, not null
+([#349](https://github.com/elixir-cloud-aai/TESK/issues/349)): the API
+server refused the null value on a server-side apply or dry run (for
+example, `kubectl apply --dry-run=server`), although Helm installed it.
+An upgrade that unsets `auth.clientId` now also clears an ID set before.
+tesk-api gets an empty client ID for the Swagger UI then; set
+`auth.clientId` for its login. A change of `auth.clientId` (or of the
+deprecated `auth.clientSecret`) now restarts the API's pod (a checksum of
+the Secret's data on its template), as tesk-api reads them only at
+startup; before, the pod kept the old ID until it restarted.
+
 ### Access control of tesk-api 2.1.0
 
 **Breaking, with `auth.mode: auth` only.** The chart now configures the

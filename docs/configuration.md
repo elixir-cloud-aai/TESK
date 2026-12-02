@@ -139,7 +139,7 @@ requests to a pod that isn't ready.
 | `auth.tokenValidator` | `""` | How tesk-api checks tokens: `jwt`, the only one; empty uses tesk-api's default, `jwt`. |
 | `auth.taskVisibility` | `""` | With `auth.mode: auth`: whose tasks a caller sees. `owner` only those that it created (also super admins and team admins); `group` also those of its teams (team admins) or all tasks (super admins), as before tesk-api 2.1.0. Empty uses tesk-api's default, `owner`. Fails with `noauth`. |
 | `auth.serviceInfoPublic` | `true` | With `auth.mode: auth`: `true` lets `GET /service-info` answer without a token, `false` requires a valid token for it. No effect with `noauth`. |
-| `auth.clientId` | none | ID of the OIDC client of the Swagger UI (with `auth.mode: auth`; put it into `secrets.yaml`, and list it in the `audiences` of its issuer). |
+| `auth.clientId` | none | ID of the OIDC client of the Swagger UI (with `auth.mode: auth`; put it into `secrets.yaml`, and list it in the `audiences` of its issuer). A change restarts the API's pod. |
 | `auth.clientSecret` | none | Deprecated: the Swagger UI is a public client, which needs no secret, and tesk-api 1.2.0 and later ignore it; register its client as a public client and leave this unset (see [Upgrading](upgrading.md#swagger-ui-client-secret-deprecated)). |
 | `auth.swaggerOauth.authorizationEndpoint` | `""` | Authorisation endpoint of the OIDC provider for the Swagger UI's login (an HTTP(S) URL); empty uses tesk-api's default, ELIXIR AAI's. |
 | `auth.swaggerOauth.tokenEndpoint` | `""` | Token endpoint of the provider for the Swagger UI (an HTTP(S) URL), used only with the authorisation code grant; empty uses tesk-api's default, ELIXIR AAI's. |

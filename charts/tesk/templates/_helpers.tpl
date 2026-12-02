@@ -179,6 +179,22 @@ versions aren't checked */ -}}
 {{- include "tesk.fullname" . }}-oauth-client
 {{- end -}}
 
+{{/*
+The data of the OAuth client's Secret (`stringData`), also for the
+checksum that restarts the API's pod when they change (tesk-api reads them
+into variables at startup). The client ID is empty if unset, not null: the
+API server refuses null in stringData (Helm accepts it). The secret is
+deprecated (tesk-api 1.2.0 and later ignore it: public client), and empty
+if unset, so that an upgrade also clears a value set before (Helm can't
+remove a key of stringData from the stored data)
+*/}}
+{{- define "tesk.oauthClientData" -}}
+{{- $id := .Values.auth.clientId -}}
+{{- $secret := .Values.auth.clientSecret -}}
+id: {{ if include "tesk.isSet" $id }}{{ include "tesk.secretValue" $id }}{{ else }}""{{ end }}
+secret: {{ if include "tesk.isSet" $secret }}{{ include "tesk.secretValue" $secret }}{{ else }}""{{ end }}
+{{- end -}}
+
 {{- define "tesk.executorConfigName" -}}
 {{- include "tesk.fullname" . }}-executor
 {{- end -}}

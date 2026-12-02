@@ -18,6 +18,10 @@ whole chart */ -}}
 the sidecar's templates don't check (e.g., mode auth with an old tesk-api) */ -}}
 {{- $authEnv := include "tesk.authEnv" . -}}
 {{- $authzSidecar := include "tesk.authzSidecar" . -}}
+{{- $oauthClient := "" -}}
+{{- if eq .Values.auth.mode "auth" -}}
+{{- $oauthClient = include "tesk.oauthClientData" . -}}
+{{- end -}}
 {{- $authzPolicy := "" -}}
 {{- if $authzSidecar -}}
 {{- $authzPolicy = include "tesk.authzPolicyData" . -}}
@@ -52,16 +56,19 @@ spec:
     metadata:
       labels:
         {{- include "tesk.selectorLabels" . | nindent 8 }}
-      {{- /* tesk-api reads the executors' ConfigMap only at startup, and
-      the service info at startup and then every hour; the sidecar reads
-      its policy data at startup only */}}
-      {{- if or $executorSecurityContext $serviceInfo $authzPolicy }}
+      {{- /* tesk-api reads the executors' ConfigMap and the OAuth
+      client's Secret only at startup, and the service info at startup and
+      then every hour; the sidecar reads its policy data at startup only */}}
+      {{- if or $executorSecurityContext $serviceInfo $oauthClient $authzPolicy }}
       annotations:
         {{- with $executorSecurityContext }}
         checksum/executor-config: {{ sha256sum . }}
         {{- end }}
         {{- with $serviceInfo }}
         checksum/service-info: {{ sha256sum . }}
+        {{- end }}
+        {{- with $oauthClient }}
+        checksum/oauth-client: {{ sha256sum . }}
         {{- end }}
         {{- with $authzPolicy }}
         checksum/authz-policy: {{ sha256sum . }}
