@@ -360,7 +360,9 @@ of released charts, the list has `auth.envBasegroup`, a name that the chart
 had on `dev` only, as it would otherwise fall back to the default group.
 The values of the group model and of the service clients of tesk-api 2.0.0
 (`auth.userInfoUri` to `auth.tokenClients`) are gone with tesk-api 2.1.0,
-which refuses their settings; so are their older names.
+which refuses their settings; so are their older names. So is
+`auth.taskVisibility` of charts 0.5.0 and 0.5.1: tesk-api 2.1.0 has no task
+visibility (tasks are always owner-only) and refuses its setting.
 Keep in sync (tests/test_chart.py checks it): the removed keys in
 `values.schema.json`, `REMOVED` in tests/test_chart.py and the tables in
 docs/upgrading.md.
@@ -403,6 +405,7 @@ docs/upgrading.md.
 - [auth, legacyUserLabels, "nothing (every caller has only the tasks it created; tasks from before tesk-api 2.1.0 belong to nobody)", access-control-of-tesk-api-210]
 - [auth, claim, "authz.decisionService.claims and the policy of the decision service", access-control-of-tesk-api-210]
 - [auth, tokenClients, "auth.issuers[].serviceClients", access-control-of-tesk-api-210]
+- [auth, taskVisibility, "nothing (tasks are always owner-only since tesk-api 2.1.0: every caller gets, lists and cancels only the tasks that it created)", no-task-visibility]
 {{- end -}}
 
 {{/*
@@ -1000,8 +1003,8 @@ the decision service then, and checks no tokens (the chart's default
 `authz.decisionService.claims` is left out too). The names of the variables
 are only here (and the credential's path, `tesk.authzCredentialPath`).
 
-With mode noauth, fails if `auth.issuers`, `auth.taskVisibility` or
-`authz.decisionService.url` is set, which suggests that mode auth is meant. With mode auth, fails with
+With mode noauth, fails if `auth.issuers` or `authz.decisionService.url`
+is set, which suggests that mode auth is meant. With mode auth, fails with
 tesk-api before 2.1.0 (`tesk.apiBefore`), which has the group model and
 doesn't start with these settings, without an issuer or a decision
 service, and on what tesk-api 2.1.0 refuses at startup: an issuer without
@@ -1011,8 +1014,8 @@ issuer (after trimming), operations without create, and whole numbers out
 of range. The schema checks the URLs (https, or http to localhost), the
 algorithms, the operations and the failure modes. Values that YAML reads as
 numbers or booleans are passed on as text (`tesk.text`); blank optional
-values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`, `taskVisibility`) leave
-tesk-api's defaults.
+values (`jwksUri`, `userinfoUri`, `clientClaim`, `tokenValidator`) leave tesk-api's
+defaults.
 
 The decision service is the tes-authz sidecar (`tesk.authzDeploy`), at its
 loopback URL (`tesk.authzSidecarUrl`); then the chart fails if
@@ -1032,9 +1035,6 @@ have no effect.
 {{- if ne $mode "auth" -}}
 {{- if $issuers -}}
 {{- fail (printf "auth.issuers needs auth.mode auth, not %q: with noauth, all endpoints are open and tesk-api checks no token" $mode) -}}
-{{- end -}}
-{{- if include "tesk.isSet" $auth.taskVisibility -}}
-{{- fail (printf "auth.taskVisibility needs auth.mode auth, not %q: with noauth, all endpoints are open and tasks have no creators to restrict them to" $mode) -}}
 {{- end -}}
 {{- if include "tesk.isSet" $decision.url -}}
 {{- fail (printf "authz.decisionService.url needs auth.mode auth, not %q: tesk-api refuses the settings of the decision service without authentication" $mode) -}}
@@ -1111,9 +1111,6 @@ have no effect.
 {{- with include "tesk.wholeNumber" (dict "value" (get $auth (index $setting 0)) "key" $valueKey "minimum" (index $setting 2) "maximum" (index $setting 3)) -}}
 {{- $variables = append $variables (list (index $setting 1) . $valueKey) -}}
 {{- end -}}
-{{- end -}}
-{{- with trim (toString (default "" $auth.taskVisibility)) -}}
-{{- $variables = append $variables (list "TESK_API_AUTHORISATION_TASK_VISIBILITY" . "auth.taskVisibility") -}}
 {{- end -}}
 {{- with trim (toString (default "" $auth.tokenValidator)) -}}
 {{- $variables = append $variables (list "TESK_API_AUTH_TOKEN_VALIDATOR" . "auth.tokenValidator") -}}

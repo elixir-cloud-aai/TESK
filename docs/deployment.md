@@ -445,11 +445,10 @@ two things, without which the chart fails:
 By default, every caller, user or service, gets,
 lists and cancels only the tasks that it created, unless you let the
 decision service decide these too (`authz.operations`, see
-[Further operations](#further-operations)). That is tesk-api's task
-visibility `owner`, its default: super admins and team admins see only
-their own tasks too. To keep the previous behaviour, in which team admins
-see all tasks of their teams and super admins all tasks, set
-`auth.taskVisibility: group` (the visibility of tesk-api 2.0.0). Tasks created before tesk-api
+[Further operations](#further-operations)). Admins have no rights of their own: tesk-api
+2.1.0 and later have no other task visibility, and the chart fails if your
+values set `auth.taskVisibility` of charts 0.5.0 and 0.5.1 (see
+[Upgrading](upgrading.md#no-task-visibility)). Tasks created before tesk-api
 2.1.0 belong to nobody (see
 [Upgrading](upgrading.md#access-control-of-tesk-api-210)). See [Access
 control](tesk-api/access-control.md) in the docs of tesk-api for the
