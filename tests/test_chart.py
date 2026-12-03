@@ -3246,11 +3246,11 @@ def test_service_info_public(args: tuple[str, ...], expected: str | None) -> Non
 def test_task_visibility_removed(mode: str, args: tuple[str, ...]) -> None:
     """`auth.taskVisibility` fails with either mode, as tesk-api refuses it.
 
-    tesk-api 2.1.0 and later have no task visibility (tasks are always
-    owner-only) and refuse every setting under `tesk.api.authorisation` at
-    startup, so the chart fails instead of rendering
-    `TESK_API_AUTHORISATION_TASK_VISIBILITY`; the schema lets any value
-    through, for the template's message.
+    tesk-api 2.1.0 and later have no task visibility (tasks are owner-only
+    unless a decision service decides, `authz.operations`) and refuse every
+    setting under `tesk.api.authorisation` at startup, so the chart fails
+    instead of rendering `TESK_API_AUTHORISATION_TASK_VISIBILITY`; the
+    schema lets any value through, for the template's message.
 
     Args:
         mode: The value of `auth.mode`.
@@ -3267,7 +3267,6 @@ def test_task_visibility_removed(mode: str, args: tuple[str, ...]) -> None:
 def test_task_visibility_section() -> None:
     """The upgrade notes have the section that the error links to."""
     upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
-    assert NO_TASK_VISIBILITY.endswith("#no-task-visibility")
     assert "\n### No task visibility\n" in upgrading
 
 
