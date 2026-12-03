@@ -10,12 +10,16 @@ again):
 helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 ```
 
-## Unreleased
+## 0.5.2
 
-Releases of chart 0.5.0 and 0.5.1 are upgraded in place, with the same
-values files, unless they set `auth.taskVisibility` (see [No task
-visibility](#no-task-visibility)). Releases of earlier charts follow
-[0.5.0](#050) first.
+Releases of chart 0.5.0 and 0.5.1 are upgraded in place (`helm upgrade`
+with the chart of the [release](deployment.md#from-a-release)), with the
+same values files, unless they set `auth.taskVisibility`: remove it first
+(see [No task visibility](#no-task-visibility)). Releases of earlier
+charts follow [0.5.0](#050) first. The default images don't change
+(tesk-api 2.1.1, taskmaster and filer 0.13.0). Upgrade with your values
+files, not with `--reuse-values`, which keeps the value's old default and
+fails.
 
 ### No task visibility
 
