@@ -445,11 +445,11 @@ two things, without which the chart fails:
 By default, every caller, user or service, gets,
 lists and cancels only the tasks that it created, unless you let the
 decision service decide these too (`authz.operations`, see
-[Further operations](#further-operations)). Admins have no rights of their own: tesk-api
-2.1.0 and later have no other task visibility, and the chart fails if your
-values set `auth.taskVisibility` of charts 0.5.0 and 0.5.1 (see
-[Upgrading](upgrading.md#no-task-visibility)). Tasks created before tesk-api
-2.1.0 belong to nobody (see
+[Further operations](#further-operations)). Admins see no more tasks
+than other callers: tesk-api 2.1.0 and later have no other task
+visibility, and the chart fails if your values set `auth.taskVisibility`
+of charts 0.5.0 and 0.5.1 (see [Upgrading](upgrading.md#no-task-visibility)).
+Tasks created before tesk-api 2.1.0 belong to nobody (see
 [Upgrading](upgrading.md#access-control-of-tesk-api-210)). See [Access
 control](tesk-api/access-control.md) in the docs of tesk-api for the
 checks and rules, and [Configuration](configuration.md#authentication-auth)

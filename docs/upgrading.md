@@ -21,8 +21,9 @@ visibility](#no-task-visibility)). Releases of earlier charts follow
 
 The value `auth.taskVisibility` of charts 0.5.0 and 0.5.1 is gone
 ([#360](https://github.com/elixir-cloud-aai/TESK/issues/360)): tesk-api
-2.1.0 has no task visibility, and tasks are always owner-only (every
-caller gets, lists and cancels only the tasks that it created). It
+2.1.0 has no task visibility: every caller gets, lists and cancels only
+the tasks that it created, unless a decision service decides these
+operations too (`authz.operations`). It
 refuses every setting of its old group model at startup, so a value
 `owner` or `group` stopped the API from starting; empty, the default,
 rendered nothing and worked. The upgrade notes and release notes of chart
@@ -33,7 +34,7 @@ naming the key:
 
 | Removed value | Replaced by |
 | --- | --- |
-| `auth.taskVisibility` | Nothing: tasks are always owner-only. To let others see or cancel tasks, let a decision service decide these operations too (`authz.operations`, see [Further operations](deployment.md#further-operations)). |
+| `auth.taskVisibility` | Nothing: tasks are owner-only by default. To let others see or cancel tasks, let a decision service decide these operations too (`authz.operations`, see [Further operations](deployment.md#further-operations)). |
 
 Remove the key from your values files. Upgrade with your values files,
 not with `--reuse-values`, which keeps the value of the previous chart

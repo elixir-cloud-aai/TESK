@@ -360,9 +360,10 @@ of released charts, the list has `auth.envBasegroup`, a name that the chart
 had on `dev` only, as it would otherwise fall back to the default group.
 The values of the group model and of the service clients of tesk-api 2.0.0
 (`auth.userInfoUri` to `auth.tokenClients`) are gone with tesk-api 2.1.0,
-which refuses their settings; so are their older names. So is
-`auth.taskVisibility` of charts 0.5.0 and 0.5.1: tesk-api 2.1.0 has no task
-visibility (tasks are always owner-only) and refuses its setting.
+which refuses their settings; so are their older names.
+`auth.taskVisibility` of charts 0.5.0 and 0.5.1 is removed too: tesk-api
+2.1.0 has no task visibility (tasks are owner-only unless a decision
+service decides) and refuses its setting.
 Keep in sync (tests/test_chart.py checks it): the removed keys in
 `values.schema.json`, `REMOVED` in tests/test_chart.py and the tables in
 docs/upgrading.md.
@@ -405,7 +406,7 @@ docs/upgrading.md.
 - [auth, legacyUserLabels, "nothing (every caller has only the tasks it created; tasks from before tesk-api 2.1.0 belong to nobody)", access-control-of-tesk-api-210]
 - [auth, claim, "authz.decisionService.claims and the policy of the decision service", access-control-of-tesk-api-210]
 - [auth, tokenClients, "auth.issuers[].serviceClients", access-control-of-tesk-api-210]
-- [auth, taskVisibility, "nothing (tasks are always owner-only since tesk-api 2.1.0: every caller gets, lists and cancels only the tasks that it created)", no-task-visibility]
+- [auth, taskVisibility, "nothing (tesk-api 2.1.0 has no task visibility: every caller gets, lists and cancels only the tasks that it created, unless a decision service decides these operations too, authz.operations)", no-task-visibility]
 {{- end -}}
 
 {{/*

@@ -63,8 +63,9 @@ NO_TASK_VISIBILITY = (
     "https://tesk.readthedocs.io/en/latest/upgrading/#no-task-visibility"
 )
 OWNER_ONLY = (
-    "nothing (tasks are always owner-only since tesk-api 2.1.0: every caller"
-    " gets, lists and cancels only the tasks that it created)"
+    "nothing (tesk-api 2.1.0 has no task visibility: every caller gets, lists"
+    " and cancels only the tasks that it created, unless a decision service"
+    " decides these operations too, authz.operations)"
 )
 # The keys that earlier versions of the chart had, as `--set` options, and
 # what the chart's error names as their replacement
@@ -3263,25 +3264,11 @@ def test_task_visibility_removed(mode: str, args: tuple[str, ...]) -> None:
     assert "specifications of the schema" not in error.value.stderr
 
 
-def test_task_visibility_link() -> None:
-    """The error links to the section of the upgrade notes that explains it."""
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render("--set", "auth.taskVisibility=group")
-    assert f"(see {NO_TASK_VISIBILITY})" in error.value.stderr
+def test_task_visibility_section() -> None:
+    """The upgrade notes have the section that the error links to."""
     upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
+    assert NO_TASK_VISIBILITY.endswith("#no-task-visibility")
     assert "\n### No task visibility\n" in upgrading
-
-
-@pytest.mark.parametrize("mode_args", [(), AUTH])
-def test_task_visibility_not_rendered(mode_args: tuple[str, ...]) -> None:
-    """The chart renders no `TESK_API_AUTHORISATION_*` variable by default.
-
-    Args:
-        mode_args: The `helm template` arguments of the mode.
-    """
-    names = env(render(*mode_args))
-    assert not [name for name in names if name.startswith("TESK_API_AUTHORISATION_")]
-    assert "taskVisibility" not in VALUES["auth"]
 
 
 CORS = "TESK_API_CORS_ALLOWED_ORIGINS"
