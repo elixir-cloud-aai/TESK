@@ -12,6 +12,59 @@ helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 
 ## Unreleased
 
+Releases of chart 0.5.0 and 0.5.1 are upgraded in place, with the same
+values files, unless they set `auth.taskVisibility` (see [No task
+visibility](#no-task-visibility)). Releases of earlier charts follow
+[0.5.0](#050) first.
+
+### No task visibility
+
+The value `auth.taskVisibility` of charts 0.5.0 and 0.5.1 is gone
+([#360](https://github.com/elixir-cloud-aai/TESK/issues/360)): tesk-api
+2.1.0 has no task visibility: every caller gets, lists and cancels only
+the tasks that it created, unless a decision service decides these
+operations too (`authz.operations`). It
+refuses every setting of its old group model at startup, so a value
+`owner` or `group` stopped the API from starting; empty, the default,
+rendered nothing and worked. The upgrade notes and release notes of chart
+0.5.0 offered `auth.taskVisibility: group` to keep the visibility of
+tesk-api 2.0.0, wrongly: it can't be kept. The chart now fails, also with
+`auth.mode: noauth` and also for an empty value, if your values set it,
+naming the key:
+
+| Removed value | Replaced by |
+| --- | --- |
+| `auth.taskVisibility` | Nothing: tasks are owner-only by default. To let others see or cancel tasks, let a decision service decide these operations too (`authz.operations`, see [Further operations](deployment.md#further-operations)). |
+
+Remove the key from your values files. Upgrade with your values files,
+not with `--reuse-values`, which keeps the value of the previous chart
+(also its default, empty) and so fails.
+
+## 0.5.1
+
+Releases of chart 0.5.0 are upgraded in place (`helm upgrade` with the
+chart of the [release](deployment.md#from-a-release)), with the same
+values files: nothing in them has to change. Releases of earlier charts
+follow [0.5.0](#050) first. The upgrade brings tesk-api 2.1.1 (see
+[tesk-api 2.1.1](#tesk-api-211)). The account that runs
+`helm upgrade` needs `list` on `events` in the namespace (see
+[Taskmasters list events](#taskmasters-list-events)). Upgrade with your
+values files, not with `--reuse-values`, which keeps the tesk-api tag of
+chart 0.5.0 (2.1.0).
+
+### tesk-api 2.1.1
+
+The chart deploys tesk-api 2.1.1 (its `appVersion`) by default now,
+pinned by digest (`tesk.image.tag` defaults to `2.1.1@sha256:<digest>`;
+chart 0.5.0 deployed 2.1.0). It fixes a task state: a task whose
+taskmaster's job is just finishing no longer gets `SYSTEM_ERROR` for a
+moment before it is `COMPLETE`. It has the settings of 2.1.0 (see
+[Upgrading tesk-api](tesk-api/upgrading.md)). Values that pin
+`tesk.image.tag` keep theirs. If a Pubgrade sidecar or anything else
+changed the API's image after the last `helm upgrade` (e.g., to a later
+2.1.x), set `tesk.image.tag` to that image's tag, or the upgrade moves the
+API back to the chart's default.
+
 ### Service info: the version of the running tesk-api
 
 From tesk-api 2.1.2 on, the chart leaves `version` out of the service
@@ -72,9 +125,10 @@ deployment of the chart:
 
 - **Tasks visible to their owner only (with `auth.mode: auth`).** Users
   get, list and cancel only their own tasks, super admins and team admins
-  included; requests for other users' tasks give `403 Forbidden`. To keep
-  the rules of 2.0.0, set `auth.taskVisibility: group`
-  ([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)).
+  included; requests for other users' tasks give `403 Forbidden`. The
+  rules of 2.0.0 can't be kept: chart 0.5.0 offered
+  `auth.taskVisibility: group` for them, but tesk-api 2.1.0 refuses it
+  (see [No task visibility](#no-task-visibility)).
 - **`ram_gb` is a hard memory limit.** Executors of tasks that set
   `resources.ram_gb` get it as their memory limit also when they set
   `resources.cpu_cores`, so executors that use more memory end with
@@ -127,11 +181,10 @@ authorisation](deployment.md#authentication-and-authorisation)). With
 `auth.mode: noauth`, nothing changes, unless your values set one of the
 removed values below.
 
-To keep the visibility of tasks of tesk-api 2.0.0 (team admins see all
-tasks of their teams, super admins all tasks), set the new value
-`auth.taskVisibility: group`
-([#337](https://github.com/elixir-cloud-aai/TESK/issues/337)); empty
-uses tesk-api's default, `owner`.
+The visibility of tasks of tesk-api 2.0.0 (team admins see all tasks of
+their teams, super admins all tasks) can't be kept: the value
+`auth.taskVisibility` of chart 0.5.0 for it never worked, as tesk-api 2.1.0
+refuses it (see [No task visibility](#no-task-visibility)).
 
 With `auth.mode: auth`, the chart needs tesk-api 2.1.0 or later
 (`tesk.image.tag`), and fails with an older one: tesk-api 2.0.0 doesn't

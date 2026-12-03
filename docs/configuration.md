@@ -40,7 +40,7 @@ the resources, `ingress.annotations`) take any keys.
 | Value | Default | Description |
 | --- | --- | --- |
 | `tesk.image.repository` | `docker.io/elixircloud/tesk-api` | Image of the API (tesk-api), without its tag. |
-| `tesk.image.tag` | `2.1.0@sha256:692f1941083121573c182ad9b2fa6faadf141a6ec5b3b8e0e1c406e39629d5f7` | Tag of the API's image, also with a digest (`<tag>@sha256:<digest>`): by default the chart's `appVersion` (`2.1.0`), pinned by digest; empty uses `appVersion` without a digest. |
+| `tesk.image.tag` | `2.1.1@sha256:b9a9c6868ec96408581fcffe8583a43995517827166500c24289a5957f236ae7` | Tag of the API's image, also with a digest (`<tag>@sha256:<digest>`): by default the chart's `appVersion` (`2.1.1`), pinned by digest; empty uses `appVersion` without a digest. |
 | `tesk.image.pullPolicy` | `""` | Pull policy of the API's image: `Always`, `IfNotPresent` or `Never` (anything else fails the installation); empty leaves Kubernetes' default. |
 | `tesk.port` | `8080` | Port of the API's container and Service. |
 | `tesk.tesApiBasePath` | `/ga4gh/tes/v1` | Base path of the TES API; empty uses tesk-api's default. |
@@ -137,7 +137,6 @@ requests to a pod that isn't ready.
 | `auth.maxTokenAgeSeconds` | `null` | Maximum age of a token since its `iat`, in seconds (1 or more); null uses tesk-api's default, 86400 (a day). |
 | `auth.timeoutSeconds` | `null` | Timeouts of the requests to the issuers (discovery, keys, user info), 1 to 60 seconds; null uses tesk-api's default, 10. |
 | `auth.tokenValidator` | `""` | How tesk-api checks tokens: `jwt`, the only one; empty uses tesk-api's default, `jwt`. |
-| `auth.taskVisibility` | `""` | With `auth.mode: auth`: whose tasks a caller sees. `owner` only those that it created (also super admins and team admins); `group` also those of its teams (team admins) or all tasks (super admins), as before tesk-api 2.1.0. Empty uses tesk-api's default, `owner`. Fails with `noauth`. |
 | `auth.serviceInfoPublic` | `true` | With `auth.mode: auth`: `true` lets `GET /service-info` answer without a token, `false` requires a valid token for it. No effect with `noauth`. |
 | `auth.clientId` | none | ID of the OIDC client of the Swagger UI (with `auth.mode: auth`; put it into `secrets.yaml`, and list it in the `audiences` of its issuer). A change restarts the API's pod. |
 | `auth.clientSecret` | none | Deprecated: the Swagger UI is a public client, which needs no secret, and tesk-api 1.2.0 and later ignore it; register its client as a public client and leave this unset (see [Upgrading](upgrading.md#swagger-ui-client-secret-deprecated)). |

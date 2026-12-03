@@ -40,5 +40,5 @@ keywords:
   - Kubernetes
   - Helm
 license: Apache-2.0
-version: "0.5.0"
-date-released: "2026-12-02"
+version: "0.5.1"
+date-released: "2026-12-03"
