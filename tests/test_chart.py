@@ -59,6 +59,14 @@ NO_GROUPS = (
 ACCESS_CONTROL_210 = (
     "https://tesk.readthedocs.io/en/latest/upgrading/#access-control-of-tesk-api-210"
 )
+NO_TASK_VISIBILITY = (
+    "https://tesk.readthedocs.io/en/latest/upgrading/#no-task-visibility"
+)
+OWNER_ONLY = (
+    "nothing (tesk-api 2.1.0 has no task visibility: every caller gets, lists"
+    " and cancels only the tasks that it created, unless a decision service"
+    " decides these operations too, authz.operations)"
+)
 # The keys that earlier versions of the chart had, as `--set` options, and
 # what the chart's error names as their replacement
 REMOVED: list[tuple[tuple[str, ...], str]] = [
@@ -179,12 +187,19 @@ REMOVED: list[tuple[tuple[str, ...], str]] = [
         ("--set-json", 'auth.tokenClients={"enabled": true}'),
         "auth.tokenClients: use auth.issuers[].serviceClients",
     ),
+    # Chart 0.5.0 and 0.5.1: tesk-api 2.1.0 has no task visibility and
+    # refuses its setting
+    (
+        ("--set", "auth.taskVisibility=owner"),
+        f"auth.taskVisibility: use {OWNER_ONLY} (see {NO_TASK_VISIBILITY})",
+    ),
 ]
 
 # Removed keys set to null or empty fail too
 REMOVED_EMPTY: list[tuple[tuple[str, ...], str]] = [
     (("--set", "tesk.limitsCpu=null"), "tesk.limitsCpu: use"),
     (("--set", "host_name="), "host_name: use hostName"),
+    (("--set", "auth.taskVisibility="), f"auth.taskVisibility: use {OWNER_ONLY}"),
 ]
 
 STANDARD_LABELS = {
@@ -373,10 +388,8 @@ AUTH = (
     f"authz.decisionService.url={DECISION_SERVICE}",
 )
 # The variables of the access control of tesk-api 2.1.0: those with these
-# prefixes, and the task visibility (by its exact name: tesk-api 2.1.0
-# refuses other `TESK_API_AUTHORISATION_*` variables)
+# prefixes
 ACCESS_CONTROL = ("TESK_API_AUTH_", "TESK_API_AUTHZ_")
-VISIBILITY = "TESK_API_AUTHORISATION_TASK_VISIBILITY"
 # The prefixes of the variables of tesk-api 2.0.0 that 2.1.0 refuses
 # (`TESK_API_AUTHORISATION_*`) or ignores (the user info endpoint)
 OLD_ACCESS_CONTROL = ("TESK_API_AUTHORISATION_", "SECURITY_OAUTH2_")
@@ -389,9 +402,9 @@ def is_access_control(name: str) -> bool:
         name: The variable's name.
 
     Returns:
-        Whether it has a prefix of `ACCESS_CONTROL` or is `VISIBILITY`.
+        Whether it has a prefix of `ACCESS_CONTROL`.
     """
-    return name.startswith(ACCESS_CONTROL) or name == VISIBILITY
+    return name.startswith(ACCESS_CONTROL)
 
 
 def access_control(variables: dict[str, Any]) -> dict[str, Any]:
@@ -651,7 +664,6 @@ AUTH_ALL: dict[str, Any] = {
         "maxTokenAgeSeconds": 3600,
         "timeoutSeconds": 5,
         "tokenValidator": "jwt",
-        "taskVisibility": "group",
     },
     "authz": {
         "deploy": {"enabled": False},
@@ -688,7 +700,6 @@ AUTH_ALL_VARIABLES = {
     "TESK_API_AUTH_MAX_TOKEN_AGE_SECONDS": "3600",
     "TESK_API_AUTH_TIMEOUT_SECONDS": "5",
     "TESK_API_AUTH_TOKEN_VALIDATOR": "jwt",
-    "TESK_API_AUTHORISATION_TASK_VISIBILITY": "group",
     "TESK_API_AUTHZ_DECISIONSERVICE_URL": "http://127.0.0.1:8181/access/v1/evaluation",
     "TESK_API_AUTHZ_DECISIONSERVICE_TIMEOUT": "3",
     "TESK_API_AUTHZ_DECISIONSERVICE_CLAIMS_0": "eduperson_entitlement",
@@ -1384,7 +1395,6 @@ def test_auth_values_as_text(tmp_path: Path) -> None:
         "        - clientId: 0\n"
         "        - clientId: true\n"
         "  tokenValidator: ''\n"
-        "  taskVisibility: ''\n"
         "authz:\n"
         "  deploy:\n"
         "    enabled: false\n"
@@ -3222,47 +3232,42 @@ def test_service_info_public(args: tuple[str, ...], expected: str | None) -> Non
     assert env(render(*args)).get("TESK_API_SERVICE_INFO_PUBLIC") == expected
 
 
+@pytest.mark.parametrize("mode", ["auth", "noauth"])
 @pytest.mark.parametrize(
-    ("args", "expected"),
+    "args",
     [
-        ((), None),
-        (("--set", "auth.taskVisibility="), None),
-        (("--set", "auth.taskVisibility=null"), None),
-        (("--set", "auth.taskVisibility=owner"), "owner"),
-        (("--set", "auth.taskVisibility=group"), "group"),
+        ("--set", "auth.taskVisibility=owner"),
+        ("--set", "auth.taskVisibility=group"),
+        ("--set-string", "auth.taskVisibility=everyone"),
+        ("--set", "auth.taskVisibility="),
+        ("--set", "auth.taskVisibility=null"),
     ],
 )
-def test_task_visibility(args: tuple[str, ...], expected: str | None) -> None:
-    """`auth.taskVisibility` is passed on with mode auth, unless it is empty.
+def test_task_visibility_removed(mode: str, args: tuple[str, ...]) -> None:
+    """`auth.taskVisibility` fails with either mode, as tesk-api refuses it.
+
+    tesk-api 2.1.0 and later have no task visibility (tasks are owner-only
+    unless a decision service decides, `authz.operations`) and refuse every
+    setting under `tesk.api.authorisation` at startup, so the chart fails
+    instead of rendering `TESK_API_AUTHORISATION_TASK_VISIBILITY`; the
+    schema lets any value through, for the template's message.
 
     Args:
-        args: More `helm template` arguments.
-        expected: The variable's value, or None if it is left out.
+        mode: The value of `auth.mode`.
+        args: The `helm template` arguments that set the task visibility.
     """
-    variables = env(render(*AUTH, *args))
-    names = [name for name in variables if "VISIBILITY" in name]
-    assert names == ([VISIBILITY] if expected is not None else [])
-    assert variables.get(VISIBILITY) == expected
-
-
-@pytest.mark.parametrize("value", ["everyone", "Group", "1"])
-def test_task_visibility_schema_invalid(value: str) -> None:
-    """The schema rejects a task visibility that isn't `owner` or `group`.
-
-    Args:
-        value: The invalid value.
-    """
+    mode_args = AUTH if mode == "auth" else ()
     with pytest.raises(subprocess.CalledProcessError) as error:
-        render(*AUTH, "--set-string", f"auth.taskVisibility={value}")
-    assert "values don't meet the specifications of the schema" in error.value.stderr
+        render(*mode_args, *args)
+    assert "no longer reads" in error.value.stderr
+    assert f"  - auth.taskVisibility: use {OWNER_ONLY}" in error.value.stderr
+    assert "specifications of the schema" not in error.value.stderr
 
 
-def test_task_visibility_noauth() -> None:
-    """With mode noauth, a task visibility fails: nobody has tasks of their own."""
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        render("--set", "auth.taskVisibility=group")
-    assert "auth.taskVisibility needs auth.mode auth" in error.value.stderr
-    assert VISIBILITY not in env(render("--set", "auth.taskVisibility="))
+def test_task_visibility_section() -> None:
+    """The upgrade notes have the section that the error links to."""
+    upgrading = (CHART.parents[1] / "docs" / "upgrading.md").read_text()
+    assert "\n### No task visibility\n" in upgrading
 
 
 CORS = "TESK_API_CORS_ALLOWED_ORIGINS"
@@ -5224,9 +5229,8 @@ def test_removed_keys_lists() -> None:
     documented = {
         line.split("`")[1]
         for header in ("| Old name | New name |", "| Removed value | Replaced by |")
-        for line in upgrading[upgrading.index(header) :]
-        .split("\n\n")[0]
-        .splitlines()[2:]
+        for table in upgrading.split(header)[1:]
+        for line in table.split("\n\n")[0].splitlines()[2:]
     }
     documented.discard("tesk.image")
     assert documented == keys

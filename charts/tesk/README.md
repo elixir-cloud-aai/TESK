@@ -17,11 +17,12 @@ The documentation is on [Read the Docs](https://tesk.readthedocs.io/):
   is killed; the API's Deployment uses the update strategy `Recreate`, so
   the API is down briefly on every rollout).
 
-With `auth.mode: auth`, `auth.taskVisibility` sets whose tasks a caller
-sees: empty by default, which keeps tesk-api's default, `owner` (only the
-tasks it created); `group` also shows team admins the tasks of their teams
-and super admins all tasks, as before tesk-api 2.1.0 (see
-[Configuration](https://tesk.readthedocs.io/en/latest/configuration/)).
+With `auth.mode: auth`, every caller gets, lists and cancels only the
+tasks that it created, unless a decision service decides these operations
+too (`authz.operations`): tesk-api 2.1.0 and later have no task
+visibility, and the chart fails if the values set `auth.taskVisibility` of
+charts 0.5.0 and 0.5.1 (see
+[Upgrading](https://tesk.readthedocs.io/en/latest/upgrading/#no-task-visibility)).
 
 The default values are in [`values.yaml`](values.yaml). In short, from a
 checkout of the repository:
