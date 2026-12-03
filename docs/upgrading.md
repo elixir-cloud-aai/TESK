@@ -14,12 +14,13 @@ helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 
 Releases of chart 0.5.0 are upgraded in place (`helm upgrade` with the
 chart of the [release](deployment.md#from-a-release)), with the same
-values files: nothing in them has to change. The upgrade brings tesk-api
-2.1.1 (see [tesk-api 2.1.1](#tesk-api-211)). The account that runs `helm
-upgrade` needs `list` on `events` in the namespace (see [Taskmasters list
-events](#taskmasters-list-events)). Upgrade with your values files, not
-with `--reuse-values`, which keeps the tesk-api tag of chart 0.5.0
-(2.1.0).
+values files: nothing in them has to change. Releases of earlier charts
+follow [0.5.0](#050) first. The upgrade brings tesk-api 2.1.1 (see
+[tesk-api 2.1.1](#tesk-api-211)). The account that runs
+`helm upgrade` needs `list` on `events` in the namespace (see
+[Taskmasters list events](#taskmasters-list-events)). Upgrade with your
+values files, not with `--reuse-values`, which keeps the tesk-api tag of
+chart 0.5.0 (2.1.0).
 
 ### tesk-api 2.1.1
 
