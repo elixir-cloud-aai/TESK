@@ -42,11 +42,11 @@ from tests.helm import (
     sidecar,
 )
 
-# The default tag of tesk-api's image: 2.1.0, pinned by the digest of its
+# The default tag of tesk-api's image: 2.1.1, pinned by the digest of its
 # image index (verified with cosign and `gh attestation verify`: signed by
-# tesk-api's release workflow at refs/tags/v2.1.0, commit 23b754c)
+# tesk-api's release workflow at refs/tags/v2.1.1, commit ef09f5e)
 API_TAG = (
-    "2.1.0@sha256:692f1941083121573c182ad9b2fa6faadf141a6ec5b3b8e0e1c406e39629d5f7"
+    "2.1.1@sha256:b9a9c6868ec96408581fcffe8583a43995517827166500c24289a5957f236ae7"
 )
 
 
@@ -297,7 +297,7 @@ def test_taskmaster_role() -> None:
 
 
 def test_default_images() -> None:
-    """By default, the chart deploys tesk-api 2.1.0 with tesk-core 0.13.0.
+    """By default, the chart deploys tesk-api 2.1.1 with tesk-core 0.13.0.
 
     A matching pair: taskmasters from 0.12.0 on need tesk-api 2.0.0 or later
     (see docs/upgrading.md); tesk-api is pinned by digest.
@@ -305,7 +305,7 @@ def test_default_images() -> None:
     manifests = render()
     variables = env(manifests)
     assert container(manifests)["image"].endswith(f":{API_TAG}")
-    assert API_TAG.startswith("2.1.0@")
+    assert API_TAG.startswith("2.1.1@")
     assert variables["TESK_API_TASKMASTER_IMAGE_VERSION"] == "0.13.0"
     assert variables["TESK_API_TASKMASTER_FILER_IMAGE_VERSION"] == "0.13.0"
 
@@ -3610,7 +3610,7 @@ def test_service_info_version(tag: str) -> None:
 @pytest.mark.parametrize(
     ("tag", "version"),
     [
-        (API_TAG, "2.1.0"),
+        (API_TAG, "2.1.1"),
         ("2.0.0@sha256:" + "a" * 64, "2.0.0"),
         ("sha-156724f@sha256:" + "b" * 64, "sha-156724f"),
     ],

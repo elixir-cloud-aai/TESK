@@ -10,7 +10,30 @@ again):
 helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 ```
 
-## Unreleased
+## 0.5.1
+
+Releases of chart 0.5.0 are upgraded in place (`helm upgrade` with the
+chart of the [release](deployment.md#from-a-release)), with the same
+values files: nothing in them has to change. Releases of earlier charts
+follow [0.5.0](#050) first. The upgrade brings tesk-api 2.1.1 (see
+[tesk-api 2.1.1](#tesk-api-211)). The account that runs
+`helm upgrade` needs `list` on `events` in the namespace (see
+[Taskmasters list events](#taskmasters-list-events)). Upgrade with your
+values files, not with `--reuse-values`, which keeps the tesk-api tag of
+chart 0.5.0 (2.1.0).
+
+### tesk-api 2.1.1
+
+The chart deploys tesk-api 2.1.1 (its `appVersion`) by default now,
+pinned by digest (`tesk.image.tag` defaults to `2.1.1@sha256:<digest>`;
+chart 0.5.0 deployed 2.1.0). It fixes a task state: a task whose
+taskmaster's job is just finishing no longer gets `SYSTEM_ERROR` for a
+moment before it is `COMPLETE`. It has the settings of 2.1.0 (see
+[Upgrading tesk-api](tesk-api/upgrading.md)). Values that pin
+`tesk.image.tag` keep theirs. If a Pubgrade sidecar or anything else
+changed the API's image after the last `helm upgrade` (e.g., to a later
+2.1.x), set `tesk.image.tag` to that image's tag, or the upgrade moves the
+API back to the chart's default.
 
 ### Service info: the version of the running tesk-api
 
