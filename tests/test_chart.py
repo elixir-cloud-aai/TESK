@@ -286,7 +286,11 @@ def test_taskmaster_role() -> None:
         },
     ]
     binding = get(manifests, "RoleBinding", "tesk-taskmaster")
-    assert binding["roleRef"]["name"] == "tesk-taskmaster"
+    assert binding["roleRef"] == {
+        "kind": "Role",
+        "name": "tesk-taskmaster",
+        "apiGroup": "rbac.authorization.k8s.io",
+    }
     assert binding["subjects"] == [
         {"kind": "ServiceAccount", "name": "tesk-taskmaster"}
     ]
