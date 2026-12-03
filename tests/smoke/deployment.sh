@@ -4,7 +4,9 @@
 # `auth.mode: auth`), a small task that ends COMPLETE with the expected
 # output in its logs, a task with an input (which starts a filer pod and
 # gets a PVC) that ends COMPLETE with the input's content in its logs, and
-# a task that is cancelled while it runs and ends CANCELED. Run it from
+# a task that is cancelled while it runs and ends CANCELED, and, with
+# `REFUSED_RAM_GB`, a task whose executor pod Kubernetes refuses, which
+# ends SYSTEM_ERROR with Kubernetes' refusal in its system logs. Run it from
 # anywhere, with the base URL of the TES API as
 # argument (e.g., `https://tes.example.org/ga4gh/tes/v1`); needs Bash, curl
 # and jq. Prints one line per check, and stops with a non-zero exit code at
@@ -25,12 +27,18 @@
 # - `IMAGE`: the image of the tasks' executors, which needs `echo`, `cat`
 #   and `sleep` (default: Alpine, which runs as root; e.g., an image with a
 #   non-root user for executors with `runAsNonRoot` but no `runAsUser`)
+# - `REFUSED_RAM_GB`: memory in GB that the namespace refuses to give a
+#   container, e.g., more than the maximum of its `LimitRange`; then the
+#   script also runs a task that asks for that much, which must end
+#   SYSTEM_ERROR, with the reason that Kubernetes gave in the task's system
+#   logs (needs taskmaster 0.13.0 or later and a role that lets the
+#   taskmasters list events; default: no such task)
 #
 # The token is read from the environment only and goes to curl on its
 # standard input, so that it doesn't show up in the process list; the
 # script removes `TOKEN` from its environment, so that curl doesn't inherit
 # it. Each
-# request has a limit of 60 seconds. The three tasks stay in the task list,
+# request has a limit of 60 seconds. The tasks stay in the task list,
 # as TES has no way to delete tasks (see "Deleting finished tasks" in
 # `docs/deployment.md`); if the script stops early, it cancels the task
 # that hasn't ended yet.
@@ -43,6 +51,11 @@ unset TOKEN
 task_timeout="${TASK_TIMEOUT:-600}"
 if [[ ! "${task_timeout}" =~ ^[1-9][0-9]*$ ]]; then
   echo "::error::TASK_TIMEOUT must be a positive number of seconds"
+  exit 1
+fi
+refused_ram_gb="${REFUSED_RAM_GB:-}"
+if [[ -n "${refused_ram_gb}" && ! "${refused_ram_gb}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "::error::REFUSED_RAM_GB must be a positive whole number of GB"
   exit 1
 fi
 # The URL's scheme in lower case (schemes are case-insensitive)
@@ -132,14 +145,17 @@ check() {
   fi
 }
 
-# Create a task with one executor that runs a command (JSON array) and
-# optional inputs (JSON array); sets `task_id` and `running`
+# Create a task with one executor that runs a command (JSON array),
+# optional inputs (JSON array) and optional resources (JSON object); sets
+# `task_id` and `running`
 create_task() {
-  local name="$1" command="$2" inputs="${3:-null}" task
+  local name="$1" command="$2" inputs="${3:-null}" resources="${4:-null}" task
   task="$(jq -cn --arg name "${name}" --arg image "${image}" \
     --argjson command "${command}" --argjson inputs "${inputs}" \
+    --argjson resources "${resources}" \
     '{name: $name, executors: [{image: $image, command: $command}]}
-     + if $inputs == null then {} else {inputs: $inputs} end')"
+     + if $inputs == null then {} else {inputs: $inputs} end
+     + if $resources == null then {} else {resources: $resources} end')"
   check "" "${token}" POST /tasks 200 '.id | type == "string" and length > 0' \
     "${task}"
   task_id="$(jq -r .id "${body}")"
@@ -151,8 +167,9 @@ create_task() {
 # tesk-api reports SYSTEM_ERROR for a moment while Kubernetes updates the
 # status of a task's jobs (e.g., right after the task was created, or when
 # its taskmaster ends), so SYSTEM_ERROR only counts as an end once it has
-# lasted `system_error_grace` seconds. Clears `running` once the task has
-# ended in another state than SYSTEM_ERROR. `SECONDS` counts whole seconds
+# lasted `system_error_grace` seconds, also when it is the state waited
+# for. Clears `running` once the task has ended in another state than
+# SYSTEM_ERROR. `SECONDS` counts whole seconds
 # of the clock, so the deadline may come up to a second early; the state is
 # therefore checked once more after the last wait, even if that wait ends
 # after the deadline, so that a task that got there in time isn't reported
@@ -181,7 +198,8 @@ await_state() {
     if [[ "${ended}" == true && "${state}" != SYSTEM_ERROR ]]; then
       running=""
     fi
-    if [[ "${state}" == "${wanted}" ]]; then
+    if [[ "${state}" == "${wanted}" \
+        && ("${state}" != SYSTEM_ERROR || "${ended}" == true) ]]; then
       return
     fi
     if [[ "${ended}" == true ]]; then
@@ -270,5 +288,28 @@ check "POST /tasks/${id}:cancel answers (200)" \
   "${token}" POST "/tasks/${id}:cancel" 200
 await_state "${id}" CANCELED
 echo "ok: task ${id} ended CANCELED"
+
+# With `REFUSED_RAM_GB`, a task whose executor pod Kubernetes refuses to
+# create (e.g., one that asks for more memory than the maximum of the
+# namespace's `LimitRange`): the taskmaster reads the refusal from the
+# events of the executor's job, ends the task SYSTEM_ERROR at once (not
+# only after `tesk.maxQueueSeconds`), and logs Kubernetes' message, which
+# tesk-api shows in the task's system logs
+if [[ -n "${refused_ram_gb}" ]]; then
+  create_task "deployment check: refused" '["true"]' null \
+    "$(jq -cn --argjson ram "${refused_ram_gb}" '{ram_gb: $ram}')"
+  id="${task_id}"
+  await_state "${id}" SYSTEM_ERROR
+  echo "ok: task ${id} ended SYSTEM_ERROR"
+  check "task ${id} has Kubernetes' refusal in its system logs" \
+    "${token}" GET "/tasks/${id}?view=FULL" 200 \
+    '[.logs[]?.system_logs[]?] | any(test(" is (invalid|forbidden): "))'
+  # Unlike other tasks in SYSTEM_ERROR, it has no pods to stop: Kubernetes
+  # never created its executor's pod, and the taskmaster deleted the
+  # executor's job and stopped, so cleanup doesn't cancel it
+  running=""
+else
+  echo "skip: task that Kubernetes refuses (REFUSED_RAM_GB isn't set)"
+fi
 
 echo "Deployment checks passed"

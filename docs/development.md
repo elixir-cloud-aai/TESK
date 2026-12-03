@@ -88,12 +88,16 @@ The workflow `CI` (`.github/workflows/ci.yml`) runs on every pull request to
   deployed instances, `tests/smoke/deployment.sh` (see [Checking a
   deployment](deployment.md#checking-a-deployment)), without a token: a
   task that completes, one with an input, which starts a filer pod, and
-  one that is cancelled; then it checks that the filer's job completed
-  with the filer's default security contexts. It runs three times (a
-  matrix): `Chart install (default)`; `Chart install (restricted)`, in a
-  namespace that enforces the `restricted` Pod Security Standard and has a
-  quota on `limits.cpu` (`tests/smoke/restricted/quota.yaml`), with the
-  values for such namespaces (`tests/smoke/restricted/values.yaml`, see
+  one that is cancelled (and, in the restricted and auth cases, with
+  `REFUSED_RAM_GB=8`, one that the namespace's `LimitRange` maximum of
+  4Gi refuses, which must end `SYSTEM_ERROR` with Kubernetes' message; see
+  [Pods that Kubernetes refuses](deployment.md#pods-that-kubernetes-refuses));
+  then it checks that the filer's job completed with the filer's default
+  security contexts. It runs three times (a matrix): `Chart install
+  (default)`; `Chart install (restricted)`, in a namespace that enforces
+  the `restricted` Pod Security Standard and has a quota on `limits.cpu`,
+  a default memory limit and a memory maximum
+  (`tests/smoke/restricted/quota.yaml`), with the values for such namespaces (`tests/smoke/restricted/values.yaml`, see
   [Restricted namespaces and
   quotas](deployment.md#restricted-namespaces-and-quotas)), so that every
   pod of the chart and of the tasks must meet them; and `Chart install

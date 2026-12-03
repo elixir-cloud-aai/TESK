@@ -256,6 +256,46 @@ def test_defaults() -> None:
     assert find(manifests, "Service", "ftp") is None
 
 
+def test_taskmaster_role() -> None:
+    """The taskmasters' role grants what they need, and no more.
+
+    Taskmasters 0.13.0 and later list the `FailedCreate` events of their
+    jobs to end a task whose pods Kubernetes refuses (tesk-core#169), so the
+    role grants `list` on events, read-only (#343). The rules are compared
+    as a whole, so that any further permission fails the test.
+    """
+    manifests = render()
+    role = get(manifests, "Role", "tesk-taskmaster")
+    assert role["rules"] == [
+        {"apiGroups": [""], "resources": ["pods"], "verbs": ["list", "patch"]},
+        {
+            "apiGroups": [""],
+            "resources": ["persistentvolumeclaims", "configmaps"],
+            "verbs": ["create", "delete", "get"],
+        },
+        {
+            "apiGroups": [""],
+            "resources": ["pods/log", "pods/status"],
+            "verbs": ["get", "list"],
+        },
+        {"apiGroups": [""], "resources": ["events"], "verbs": ["list"]},
+        {
+            "apiGroups": ["batch"],
+            "resources": ["jobs"],
+            "verbs": ["create", "delete", "get", "list", "patch"],
+        },
+    ]
+    binding = get(manifests, "RoleBinding", "tesk-taskmaster")
+    assert binding["roleRef"] == {
+        "kind": "Role",
+        "name": "tesk-taskmaster",
+        "apiGroup": "rbac.authorization.k8s.io",
+    }
+    assert binding["subjects"] == [
+        {"kind": "ServiceAccount", "name": "tesk-taskmaster"}
+    ]
+
+
 def test_default_images() -> None:
     """By default, the chart deploys tesk-api 2.1.0 with tesk-core 0.13.0.
 
@@ -5829,6 +5869,7 @@ def test_new_taskmaster_old_api(args: tuple[str, ...], fails: bool) -> None:
     [
         ("batch", "jobs", {"create", "delete", "get", "list", "patch"}),
         ("", "configmaps", {"create", "delete", "get"}),
+        ("", "events", {"list"}),
     ],
 )
 def test_role_rights(group: str, resource: str, verbs: set[str]) -> None:

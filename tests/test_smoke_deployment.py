@@ -47,6 +47,9 @@ class FakeTes:
         input_states: The states of tasks that print an input file
             (`cat`), likewise.
         sleep_states: The states of tasks that sleep, likewise.
+        refused_states: The states of tasks whose executor Kubernetes
+            refuses (`true`, with `REFUSED_RAM_GB`), likewise.
+        system_logs: The system logs of such tasks.
         stdout: The stdout of tasks that echo; None echoes their argument.
         input_stdout: The stdout of tasks that print an input file; None
             prints the content of the input at the path of their argument.
@@ -58,6 +61,8 @@ class FakeTes:
         service_info_public: Whether the service info needs no token (with
             `auth`).
         images: The executor images of the tasks created, in order.
+        resources: The resources of the tasks created, in order (None for
+            none).
         tasks: Tasks by identifier: their command, inputs and state.
         cancels: The identifiers of the tasks cancelled, in order.
         authorizations: The `Authorization` headers received.
@@ -67,6 +72,16 @@ class FakeTes:
     echo_states: list[str] = field(default_factory=lambda: ["RUNNING", "COMPLETE"])
     input_states: list[str] = field(default_factory=lambda: ["RUNNING", "COMPLETE"])
     sleep_states: list[str] = field(default_factory=lambda: ["RUNNING"])
+    refused_states: list[str] = field(
+        default_factory=lambda: ["QUEUED", "SYSTEM_ERROR"]
+    )
+    system_logs: list[str] = field(
+        default_factory=lambda: [
+            "ERROR Pods of job 'task-4-ex-00' can't be created: pods"
+            ' "task-4-ex-00-x" is forbidden: maximum memory usage per'
+            " Container is 4Gi, but limit is 8Gi"
+        ]
+    )
     stdout: str | None = None
     input_stdout: str | None = None
     cancellable: bool = True
@@ -75,6 +90,7 @@ class FakeTes:
     artifact: str = "tes"
     service_info_public: bool = True
     images: list[str] = field(default_factory=list)
+    resources: list[dict[str, Any] | None] = field(default_factory=list)
     tasks: dict[str, dict[str, Any]] = field(default_factory=dict)
     cancels: list[str] = field(default_factory=list)
     authorizations: list[str] = field(default_factory=list)
@@ -176,9 +192,13 @@ def _handler(fake: FakeTes) -> type[BaseHTTPRequestHandler]:
                         )
                 else:
                     stdout = fake.stdout
-                    if stdout is None:
+                    if stdout is None and command[0] == "echo":
                         stdout = command[1] + "\n"
-                answer["logs"] = [{"logs": [{"exit_code": 0, "stdout": stdout}]}]
+                if command[0] == "true":
+                    # Its executor never ran: only the taskmaster's log
+                    answer["logs"] = [{"logs": [], "system_logs": fake.system_logs}]
+                else:
+                    answer["logs"] = [{"logs": [{"exit_code": 0, "stdout": stdout}]}]
             self._send(200, answer)
 
         def do_POST(self) -> None:
@@ -192,9 +212,11 @@ def _handler(fake: FakeTes) -> type[BaseHTTPRequestHandler]:
                 task_id = f"task-{len(fake.tasks) + 1}"
                 command = task["executors"][0]["command"]
                 fake.images.append(task["executors"][0]["image"])
+                fake.resources.append(task.get("resources"))
                 states = {
                     "echo": fake.echo_states,
                     "cat": fake.input_states,
+                    "true": fake.refused_states,
                 }.get(command[0], fake.sleep_states)
                 fake.tasks[task_id] = {
                     "command": command,
@@ -265,8 +287,13 @@ def test_passes_without_auth(fake: tuple[FakeTes, str]) -> None:
     assert "skip: access control (TOKEN isn't set)" in result.stdout
     assert "ok: task task-1 ended COMPLETE" in result.stdout
     assert "ok: task task-3 ended CANCELED" in result.stdout
+    assert (
+        "skip: task that Kubernetes refuses (REFUSED_RAM_GB isn't set)" in result.stdout
+    )
     assert result.stdout.endswith("Deployment checks passed\n")
     assert state.cancels == ["task-3"]
+    assert list(state.tasks) == ["task-1", "task-2", "task-3"]
+    assert state.resources == [None, None, None]
     assert set(state.authorizations) == {""}
 
 
@@ -649,3 +676,72 @@ def test_no_warning_over_http(fake: tuple[FakeTes, str]) -> None:
     result = _run(url)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "::warning::" not in result.stdout
+
+
+def test_refused_task(fake: tuple[FakeTes, str]) -> None:
+    """With REFUSED_RAM_GB, a task that asks for that much ends SYSTEM_ERROR."""
+    state, url = fake
+    result = _run(url, REFUSED_RAM_GB="8")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok: task task-4 ended SYSTEM_ERROR" in result.stdout
+    assert "ok: task task-4 has Kubernetes' refusal in its system logs" in result.stdout
+    assert result.stdout.endswith("Deployment checks passed\n")
+    assert state.tasks["task-4"]["command"] == ["true"]
+    assert state.resources == [None, None, None, {"ram_gb": 8}]
+    # It has ended, so it isn't cancelled
+    assert state.cancels == ["task-3"]
+
+
+def test_refused_task_invalid(fake: tuple[FakeTes, str]) -> None:
+    """A pod that is invalid (e.g., above a LimitRange's default) counts too."""
+    state, url = fake
+    state.system_logs = [
+        "ERROR Pods of job 'task-4-ex-00' can't be created: Pod"
+        ' "task-4-ex-00-x" is invalid: spec.containers[0].resources.requests:'
+        ' Invalid value: "8Gi": must be less than or equal to memory limit'
+    ]
+    result = _run(url, REFUSED_RAM_GB="8")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_refused_task_needs_lasting_system_error(fake: tuple[FakeTes, str]) -> None:
+    """A SYSTEM_ERROR of a moment isn't the end of the refused task."""
+    state, url = fake
+    state.refused_states = ["SYSTEM_ERROR", "RUNNING", "COMPLETE"]
+    result = _run(url, REFUSED_RAM_GB="8")
+    assert result.returncode == 1
+    assert "task task-4 ended COMPLETE, expected SYSTEM_ERROR" in result.stdout
+    assert state.cancels == ["task-3"]
+
+
+def test_refused_task_without_refusal_in_logs(fake: tuple[FakeTes, str]) -> None:
+    """A refused task without Kubernetes' message in its system logs fails."""
+    state, url = fake
+    state.system_logs = ["ERROR No pod of job 'task-4-ex-00' was created within 60 s"]
+    result = _run(url, REFUSED_RAM_GB="8")
+    assert result.returncode == 1
+    assert "GET /tasks/task-4?view=FULL: the response doesn't match" in result.stdout
+
+
+def test_refused_task_that_hangs(fake: tuple[FakeTes, str]) -> None:
+    """A refused task that doesn't end (e.g., no right to list events) fails.
+
+    The script cancels it then.
+    """
+    state, url = fake
+    state.refused_states = ["RUNNING"]
+    state.sleep_states = ["RUNNING"]
+    result = _run(url, REFUSED_RAM_GB="8", TASK_TIMEOUT="3")
+    assert result.returncode == 1
+    assert "task task-4 is RUNNING after 3 s, expected SYSTEM_ERROR" in result.stdout
+    assert state.cancels == ["task-3", "task-4"]
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "8GB", " "])
+def test_rejects_invalid_refused_ram(fake: tuple[FakeTes, str], value: str) -> None:
+    """REFUSED_RAM_GB must be a positive whole number."""
+    state, url = fake
+    result = _run(url, REFUSED_RAM_GB=value)
+    assert result.returncode == 1
+    assert "REFUSED_RAM_GB must be a positive whole number of GB" in result.stdout
+    assert not state.tasks

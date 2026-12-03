@@ -25,6 +25,24 @@ chart still sets the tag, until a `helm upgrade` to tesk-api
 2.1.2 or later. The new value `serviceInfo.version` overrides the version
 (empty by default; set it only if you must report another one).
 
+### Taskmasters list events
+
+The chart's role for the taskmasters (`<prefix>-taskmaster`) grants `list`
+on `events` in the namespace, read-only
+([#343](https://github.com/elixir-cloud-aai/TESK/issues/343)). With it,
+taskmasters of tesk-core 0.13.0 (the chart's default) end a task whose
+pods Kubernetes refuses to create (e.g., above a `LimitRange`'s maximum,
+or against Pod Security) at once as `SYSTEM_ERROR`, with Kubernetes'
+message in the task's system logs; before, such a task stayed `RUNNING`
+until `tesk.maxQueueSeconds`, if set (see [Pods that Kubernetes
+refuses](deployment.md#pods-that-kubernetes-refuses)). Nothing to change
+in your values. Kubernetes lets you grant only what you may do yourself,
+so the account that runs `helm upgrade` needs `list` on `events` in the
+namespace (namespace admins have it). The right applies at once, also to
+running taskmasters, except those that were already refused (their log
+has `Can't read the events of job '...' (403 Forbidden): ...`): they
+don't read events again until their task ends.
+
 ## 0.5.0
 
 Releases of chart 0.4.0 are upgraded in place (`helm upgrade` with the
