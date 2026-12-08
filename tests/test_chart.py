@@ -5572,7 +5572,7 @@ SECONDS = {
 @pytest.mark.parametrize("key", list(SECONDS))
 @pytest.mark.parametrize(
     "args",
-    [(), ("--set", "{}="), ("--set", "{}=null"), ("--set-string", "{}=")],
+    [("--set", "{}="), ("--set", "{}=null"), ("--set-string", "{}=")],
 )
 def test_seconds_unset(key: str, args: tuple[str, ...]) -> None:
     """Unset or empty, the taskmasters get no variable (keep, wait forever).
@@ -5583,6 +5583,46 @@ def test_seconds_unset(key: str, args: tuple[str, ...]) -> None:
     """
     variables = env(render(*(arg.format(f"tesk.{key}") for arg in args)))
     assert SECONDS[key] not in variables
+
+
+def test_max_queue_seconds_default() -> None:
+    """By default, pods wait forever for a node: the taskmasters get no limit."""
+    assert SECONDS["maxQueueSeconds"] not in env(render())
+
+
+def test_task_ttl_default() -> None:
+    """By default, finished tasks are deleted after 7 days (#366).
+
+    Without a TTL, nothing deletes the jobs of finished tasks, and their
+    pods and PVCs fill the namespace's storage.
+    """
+    assert VALUES["tesk"]["taskTtlSeconds"] == 7 * 24 * 60 * 60
+    assert env(render())[SECONDS["taskTtlSeconds"]] == "604800"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # An upgrade with values files that don't set the TTL gets the default
+        ("tesk:\n  maxQueueSeconds: 3600\n", "604800"),
+        # Empty or null in a values file keeps finished tasks, as before
+        ('tesk:\n  taskTtlSeconds: ""\n', None),
+        ("tesk:\n  taskTtlSeconds: null\n", None),
+        ("tesk:\n  taskTtlSeconds:\n", None),
+    ],
+)
+def test_task_ttl_values_file(tmp_path: Path, text: str, expected: str | None) -> None:
+    """A values file without the TTL gets the default; empty or null disables it.
+
+    Args:
+        tmp_path: A directory for the values file.
+        text: The values file.
+        expected: The value of the variable; None if the variable is unset.
+    """
+    values = tmp_path / "values.yaml"
+    values.write_text(text)
+    variables = env(render("-f", str(values)))
+    assert variables.get(SECONDS["taskTtlSeconds"]) == expected
 
 
 @pytest.mark.parametrize(
@@ -5744,6 +5784,19 @@ def test_notes_seconds_old_taskmaster(
     if key == "taskTtlSeconds":
         assert "but tesk-api" not in text
     assert f"tesk.{key} is set" not in notes(tmp_path=tmp_path)
+
+
+def test_notes_task_ttl_default_old_taskmaster(tmp_path: Path) -> None:
+    """The default TTL warns with old taskmasters too, which ignore it.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(
+        "--set", "tesk.taskmaster.image.tag=v0.10.6", *FILER_DEV, tmp_path=tmp_path
+    )
+    assert "tesk.taskTtlSeconds is set, but tesk.taskmaster.image.tag" in text
+    assert "tesk.maxQueueSeconds is set" not in text
 
 
 @pytest.mark.parametrize(

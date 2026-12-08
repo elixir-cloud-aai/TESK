@@ -10,6 +10,49 @@ again):
 helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 ```
 
+## Unreleased
+
+### Finished tasks are deleted after 7 days
+
+`tesk.taskTtlSeconds` defaults to `604800` (7 days) now; it was empty,
+which kept finished tasks
+([#366](https://github.com/elixir-cloud-aai/TESK/issues/366)). Kubernetes
+deletes a task's jobs and pods 7 days after the task finished, which frees
+the storage of its PVC; the task is then gone from the API, with its state
+and its logs (see [Deleting finished
+tasks](deployment.md#deleting-finished-tasks)). Without a TTL, the PVCs of
+finished tasks piled up and filled the storage quotas of namespaces that
+have one.
+
+Deployments whose values don't set `tesk.taskTtlSeconds` get the TTL with
+the upgrade, for tasks created after the API's pod restarted with it
+(taskmaster images newer than v0.10.6; with older ones, the TTL has no
+effect, and the chart's notes warn that `tesk.taskTtlSeconds` is set). Tell
+your users that tasks, with their logs, disappear 7 days after they
+finish, so that they, or their workflow engines, read what they need
+before. Outputs that the filer uploaded to their URLs stay. Values that
+set `tesk.taskTtlSeconds` keep theirs. To keep finished tasks as before,
+set it empty:
+
+```yaml
+tesk:
+  taskTtlSeconds: ""
+```
+
+Upgrade with your values files, not with `--reuse-values`, which keeps the
+previous chart's default (empty), and so no TTL.
+
+Tasks created before the upgrade get no TTL and stay until you delete
+them. With taskmaster images that include
+[tesk-core#178](https://github.com/elixir-cloud-aai/tesk-core/pull/178)
+(releases after 0.13.0), the PVC is owned by the taskmaster's job:
+deleting the job deletes the PVC too, and a PVC that `tesk.keepFailedPvcs`
+keeps goes with the task after the TTL (see [Deleting finished
+tasks](https://github.com/elixir-cloud-aai/tesk-core/blob/f112a3777bbbf89edbb1d38fdeffc0f8fe766280/docs/taskmaster.md#deleting-finished-tasks)
+in the taskmaster's docs). The upgrade notes of tesk-core show how to list
+and free the PVCs of older tasks ([PVCs go with their
+task](https://github.com/elixir-cloud-aai/tesk-core/blob/f112a3777bbbf89edbb1d38fdeffc0f8fe766280/docs/upgrading.md#pvcs-go-with-their-task)).
+
 ## 0.5.2
 
 Releases of chart 0.5.0 and 0.5.1 are upgraded in place (`helm upgrade`
