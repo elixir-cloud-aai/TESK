@@ -5786,6 +5786,19 @@ def test_notes_seconds_old_taskmaster(
     assert f"tesk.{key} is set" not in notes(tmp_path=tmp_path)
 
 
+def test_notes_task_ttl_default_old_taskmaster(tmp_path: Path) -> None:
+    """The default TTL warns with old taskmasters too, which ignore it.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(
+        "--set", "tesk.taskmaster.image.tag=v0.10.6", *FILER_DEV, tmp_path=tmp_path
+    )
+    assert "tesk.taskTtlSeconds is set, but tesk.taskmaster.image.tag" in text
+    assert "tesk.maxQueueSeconds is set" not in text
+
+
 @pytest.mark.parametrize(
     ("args", "warned"),
     [

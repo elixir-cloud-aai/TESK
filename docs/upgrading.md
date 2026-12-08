@@ -25,7 +25,9 @@ finished tasks piled up and filled the storage quotas of namespaces that
 have one.
 
 Deployments whose values don't set `tesk.taskTtlSeconds` get the TTL with
-the upgrade, for tasks created after the API's pod restarted with it. Tell
+the upgrade, for tasks created after the API's pod restarted with it
+(taskmaster images newer than v0.10.6; with older ones, the TTL has no
+effect, and the chart's notes warn that `tesk.taskTtlSeconds` is set). Tell
 your users that tasks, with their logs, disappear 7 days after they
 finish, so that they, or their workflow engines, read what they need
 before. Outputs that the filer uploaded to their URLs stay. Values that

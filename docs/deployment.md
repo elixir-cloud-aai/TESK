@@ -208,9 +208,10 @@ tests/smoke/deployment.sh http://localhost:8080/ga4gh/tes/v1
   `sleep`.
 - The tasks (named `deployment check: complete`, `deployment check:
   input`, `deployment check: cancel` and, with `REFUSED_RAM_GB`,
-  `deployment check: refused`) stay in the namespace, as the TES API can't
-  delete tasks:
-  see [Deleting finished tasks](#deleting-finished-tasks). If the script
+  `deployment check: refused`) stay in the namespace until
+  `tesk.taskTtlSeconds` has passed (7 days by default), as the TES API
+  can't delete tasks: see [Deleting finished
+  tasks](#deleting-finished-tasks). If the script
   stops early, it cancels the task that hasn't ended yet (and warns if
   that fails). With a `tesk.taskTtlSeconds` of less than a few minutes,
   a task can be gone from the API before the script has read its final
@@ -996,15 +997,15 @@ still read it then.
 
 The TTL applies to tasks created after the API's pod restarted with it;
 delete older tasks by hand (see [Finished tasks are deleted after 7
-days](upgrading.md#finished-tasks-are-deleted-after-7-days)). `kubectl delete job <task>` deletes a task's
+days](upgrading.md#finished-tasks-are-deleted-after-7-days)).
+`kubectl delete job <task>` deletes a task's
 other jobs with it only if its taskmaster image was newer than v0.10.6.
 For tasks of older taskmasters, also delete the executors' jobs
 (`kubectl delete job -l taskmaster-name=<task>`), the filers' jobs
 (`<task>-inputs-filer`, `<task>-outputs-filer`) and the ConfigMap
 (`<task>`). Some objects of a task stay: with taskmaster images up to
 0.13.0, PVCs that `tesk.keepFailedPvcs` keeps, and, with tesk-api 1.1 and
-older, the
-ConfigMap with the task's JSON; newer versions delete it with the task
+older, the ConfigMap with the task's JSON; newer versions delete it with the task
 ([tesk-api#117](https://github.com/elixir-cloud-aai/tesk-api/issues/117)).
 The value needs taskmaster images newer than v0.10.6; older ones ignore it,
 and the chart's notes warn. See [Deleting finished
