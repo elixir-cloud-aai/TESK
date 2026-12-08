@@ -959,33 +959,51 @@ tesk:
 
 ## Deleting finished tasks
 
-By default, finished tasks stay: their jobs and pods remain in the
-namespace until you delete them. With `tesk.taskTtlSeconds`,
-Kubernetes deletes a task's jobs and pods that many seconds after the task
-finished (completed, failed, or cancelled once its taskmaster had started):
+By default, Kubernetes deletes a task's jobs and pods 7 days after the
+task finished (completed, failed, or cancelled once its taskmaster had
+started): `tesk.taskTtlSeconds` is `604800`. Set another number of
+seconds, or empty to keep finished tasks until you delete them:
 
 ```yaml
 tesk:
   taskTtlSeconds: 86400  # a day
+  # taskTtlSeconds: ""   # keep finished tasks
 ```
 
+The TTL is what frees the storage of finished tasks. A task's PVC stays,
+`Terminating` and counted against a storage quota, as long as the task's
+finished pods exist, and they exist until their jobs are deleted. Without
+a TTL, the PVCs of finished tasks pile up until you delete the tasks; in a
+namespace with a storage quota, new tasks then fail to create their PVCs.
+With taskmaster images that include
+[tesk-core#178](https://github.com/elixir-cloud-aai/tesk-core/pull/178)
+(releases after 0.13.0), the PVC is owned by the taskmaster's job and goes
+with it, also a PVC that `tesk.keepFailedPvcs` keeps and the PVC of a
+taskmaster that failed unexpectedly; with earlier ones, these stay until
+you delete them.
+
 TESK keeps no database: a task whose jobs are deleted is gone from the API
-(`ListTasks` doesn't list it, `GetTask` doesn't find it). Leave the clients
-of the API (e.g., workflow engines) enough time to read the final state and
-logs of their tasks: hours or days rather than seconds or minutes, e.g.,
-`86400` (a day) or `604800` (a week). With `0`, a task disappears as soon as
-it finishes. While Kubernetes deletes a task's jobs, the API can briefly
-report a task that completed as `SYSTEM_ERROR`; a long TTL makes it
-unlikely that clients still read it then.
+(`ListTasks` doesn't list it, `GetTask` doesn't find it), with its state
+and the logs that the API reads from its pods (the executors' output and
+the system logs). Outputs that the filer uploaded to their URLs stay.
+Leave the clients of the API (e.g., workflow engines) and their users
+enough time to read the final state and logs of their tasks: hours or days
+rather than seconds or minutes, e.g., `86400` (a day) or the default of
+7 days. With `0`, a task disappears as soon as it finishes. While
+Kubernetes deletes a task's jobs, the API can briefly report a task that
+completed as `SYSTEM_ERROR`; a long TTL makes it unlikely that clients
+still read it then.
 
 The TTL applies to tasks created after the API's pod restarted with it;
-delete older tasks by hand. `kubectl delete job <task>` deletes a task's
+delete older tasks by hand (see [Finished tasks are deleted after 7
+days](upgrading.md#finished-tasks-are-deleted-after-7-days)). `kubectl delete job <task>` deletes a task's
 other jobs with it only if its taskmaster image was newer than v0.10.6.
 For tasks of older taskmasters, also delete the executors' jobs
 (`kubectl delete job -l taskmaster-name=<task>`), the filers' jobs
 (`<task>-inputs-filer`, `<task>-outputs-filer`) and the ConfigMap
-(`<task>`). Some objects of a task stay: PVCs that
-`tesk.keepFailedPvcs` keeps, and, with tesk-api 1.1 and older, the
+(`<task>`). Some objects of a task stay: with taskmaster images up to
+0.13.0, PVCs that `tesk.keepFailedPvcs` keeps, and, with tesk-api 1.1 and
+older, the
 ConfigMap with the task's JSON; newer versions delete it with the task
 ([tesk-api#117](https://github.com/elixir-cloud-aai/tesk-api/issues/117)).
 The value needs taskmaster images newer than v0.10.6; older ones ignore it,

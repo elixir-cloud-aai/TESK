@@ -369,7 +369,7 @@
           "minimum": 0,
           "maximum": 2147483647,
           "pattern": "^[0-9]*$",
-          "description": "Seconds after which Kubernetes deletes a finished task's jobs (0 to 2147483647); empty or null keeps them"
+          "description": "Seconds after which Kubernetes deletes a finished task's jobs and pods, which frees its PVC (0 to 2147483647; default 604800, 7 days); empty or null keeps them"
         },
         "maxQueueSeconds": {
           "type": [
