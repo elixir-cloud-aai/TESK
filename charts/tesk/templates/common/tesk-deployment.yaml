@@ -212,8 +212,9 @@ spec:
           value: {{ . }}
         {{- end }}
         {{- /* The secret that the taskmasters mount into the filers for S3,
-        with storage s3 only (#368): taskmasters after 0.13.0 mount none
-        without it; earlier ones ignore it and mount aws-secret if it exists */}}
+        with storage s3 only (#368), so that a taskmaster that reads it
+        mounts none without it; taskmasters up to 0.13.0 ignore it and
+        mount aws-secret whenever it exists */}}
         {{- if $s3SecretName }}
         - name: TESK_API_TASKMASTER_ENVIRONMENT_TESK_S3_SECRET_NAME
           value: {{ $s3SecretName | quote }}

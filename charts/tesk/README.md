@@ -25,11 +25,9 @@ charts 0.5.0 and 0.5.1 (see
 [Upgrading](https://tesk.readthedocs.io/en/latest/upgrading/#no-task-visibility)).
 
 With `storage: s3`, the filer of every task mounts the S3 credentials of
-the secret `s3.secretName` (default `aws-secret`), so every user who may
-create tasks can use whatever they grant: prefer presigned URLs in the
-tasks to shared keys (see
-[S3](https://tesk.readthedocs.io/en/latest/deployment/#s3)). Without
-`storage: s3`, the chart names no S3 secret to the taskmasters.
+the secret `aws-secret`, so every user who may create tasks can use
+whatever they grant (see
+[S3](https://tesk.readthedocs.io/en/latest/deployment/#s3)).
 
 The default values are in [`values.yaml`](values.yaml). In short, from a
 checkout of the repository:

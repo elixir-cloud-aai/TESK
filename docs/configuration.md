@@ -33,9 +33,8 @@ the resources, `ingress.annotations`) take any keys.
 | `fullnameOverride` | `""` | Replaces the prefix of the names of the objects (see [Names of the objects](#names-of-the-objects)). |
 | `hostName` | `""` | Host name (FQDN) of the API, for the Ingress or the OpenShift Route. Empty gives the Ingress a rule for every host name, and the Route a generated one: the notes warn. |
 | `storageClass` | empty | Storage class of the tasks' PVCs; empty uses the cluster's default storage class. |
-| `storage` | `none` | `s3` mounts the secret of `s3.secretName` into the filer of every task, and creates it from `charts/tesk/s3-config/` (see [S3](deployment.md#s3)); `openstack` creates a default storage class `<prefix>-gold` for OpenStack Cinder (one release per cluster may do so). Anything else adds nothing, and the filers get no S3 credentials. |
-| `s3.secretName` | `aws-secret` | Name of the secret with the S3 configuration and credentials (the AWS CLI's files `config` and `credentials`) that the filers mount, with `storage: s3` only; null uses `aws-secret`, empty fails. Taskmasters up to 0.13.0 mount only `aws-secret`, so the chart fails with another name and such a taskmaster. |
-| `s3.createSecret` | `true` | Whether the chart creates the secret of `s3.secretName` from `charts/tesk/s3-config/`; `false` mounts a secret that you create in the release's namespace. Only with `storage: s3`. |
+| `storage` | `none` | `s3` creates the secret `aws-secret` from `charts/tesk/s3-config/` and names it to the taskmasters, which mount it into the filer of every task (see [S3](deployment.md#s3)); `openstack` creates a default storage class `<prefix>-gold` for OpenStack Cinder (one release per cluster may do so). Anything else adds nothing, and names no S3 secret to the taskmasters (taskmasters up to 0.13.0 still mount a secret `aws-secret` that exists in the namespace, see [S3](deployment.md#s3)). |
+| `s3.createSecret` | `true` | Whether the chart creates the secret `aws-secret` from `charts/tesk/s3-config/`; `false` mounts a secret `aws-secret` that you create in the release's namespace (keys `config` and `credentials`). Only with `storage: s3`. |
 
 ### API and tasks (`tesk`)
 
@@ -330,17 +329,17 @@ and a `nameOverride` with capital letters, fail the installation unless
 | Ingress, or OpenShift Route | `<prefix>` | `tesk` | `prod-tesk` |
 | StorageClass (`storage: openstack`) | `<prefix>-gold` | `tesk-gold` | `prod-tesk-gold` |
 | Secret with the `.netrc` file | `ftp.netrcSecret` | | |
-| Secret with the S3 configuration (`storage: s3`; none with `s3.createSecret: false`) | `s3.secretName` (by default `aws-secret`) | | |
+| Secret with the S3 configuration (`storage: s3`; none with `s3.createSecret: false`) | `aws-secret` (fixed) | | |
 | Service and Endpoints of a local FTP server (`ftp.hostIp`) | `ftp` (fixed) | | |
 
 The chart passes the names that the taskmasters need (service account, FTP
-secret, `.netrc` secret, S3 secret) on to tesk-api. Taskmasters up to 0.13.0
-mount the S3 secret only by the name `aws-secret`, and tasks reach a local
-FTP server as `ftp://ftp/`. So several releases can share a namespace, but
-only one of them can use `ftp.hostIp`, or `storage: s3` with taskmasters up
-to 0.13.0, and the secrets named in the values (`ftp.classicFtpSecret`,
-`ftp.netrcSecret`, `s3.secretName`) need names of their own in each
-release. `storage: openstack` creates a
+secret, `.netrc` secret, S3 secret) on to tesk-api. Two names are fixed,
+because others read them by name: the taskmasters mount the secret
+`aws-secret` into the filers, and tasks reach a local FTP server as
+`ftp://ftp/`. So several releases can share a namespace, but only one of
+them can use `storage: s3` or `ftp.hostIp`, and the secrets named in the
+values (`ftp.classicFtpSecret`, `ftp.netrcSecret`) need names of their own
+in each release. `storage: openstack` creates a
 default storage class for the whole cluster: use it in one release only.
 Each release also needs a `hostName` (or `ingress.path`) of its own, as
 Ingresses with the same host and path clash, and a release name that gives

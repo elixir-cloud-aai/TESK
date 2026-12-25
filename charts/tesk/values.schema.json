@@ -130,7 +130,7 @@
     },
     "storage": {
       "$ref": "#/$defs/scalar",
-      "description": "Storage backend that the chart sets up: s3 (mounts the secret of s3.secretName into the filers), openstack, or anything else for none"
+      "description": "Storage backend that the chart sets up: s3 (mounts the secret aws-secret into the filers), openstack, or anything else for none"
     },
     "s3": {
       "type": [
@@ -139,19 +139,12 @@
       ],
       "description": "S3 credentials of the filers, with storage s3 only",
       "properties": {
-        "secretName": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Name of the secret with the AWS CLI's config and credentials files; null uses aws-secret, which is the only name that taskmasters up to 0.13.0 mount"
-        },
         "createSecret": {
           "type": [
             "boolean",
             "null"
           ],
-          "description": "Whether the chart creates the secret from the files in s3-config/; false mounts a secret that you create; null is true"
+          "description": "Whether the chart creates the secret aws-secret from the files in s3-config/; false mounts a secret aws-secret that you create; null is true"
         }
       },
       "additionalProperties": false
