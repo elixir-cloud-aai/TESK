@@ -408,9 +408,34 @@ MinIO, …). Set `storage: s3` and put the AWS CLI's [`config` and
 `credentials`
 files](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html)
 into `charts/tesk/s3-config/` (templates: `config-TEMPLATE`,
-`credentials-TEMPLATE`); the chart creates the secret `aws-secret` from them.
-The filer reads the secret by this fixed name, so only one release per
-namespace can use S3.
+`credentials-TEMPLATE`); the chart creates the secret `aws-secret` from them,
+and the taskmasters mount it into the filer of every task. To create the
+secret yourself (keys `config` and `credentials`), set `s3.createSecret:
+false`; `s3.secretName` names it:
+
+```yaml
+storage: s3
+s3:
+  secretName: tesk-s3
+  createSecret: false
+```
+
+Taskmasters up to 0.13.0 mount the secret only by the name `aws-secret`
+(the chart fails with another name), so only one release per namespace can
+use S3 with them. They also mount a secret `aws-secret` that exists in the
+namespace without `storage: s3`, for example one created for something
+else: with such taskmasters, keep the name `aws-secret` free in TESK's
+namespace unless it holds the filers' S3 credentials. Later taskmasters
+mount the secret only with `storage: s3`.
+
+!!! warning "Every task gets the same S3 credentials"
+    The filer of every task gets the secret, so every user who may create
+    tasks can read and write whatever its keys reach, also data of other
+    users' tasks. Give the keys only the buckets and rights that all of
+    them may have, and prefer presigned (or otherwise per-task) HTTPS URLs
+    in the tasks' inputs and outputs to shared keys: they grant access to
+    the objects of one task only, and TESK needs no S3 credentials for
+    them.
 
 ## Authentication and authorisation
 

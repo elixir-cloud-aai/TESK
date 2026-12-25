@@ -12,6 +12,32 @@ helm upgrade tesk charts/tesk --namespace tesk -f my-values.yaml -f secrets.yaml
 
 ## Unreleased
 
+### S3 secret only with `storage: s3`, and its name a value
+
+With `storage: s3`, the chart now names the S3 secret to the taskmasters
+(`TESK_S3_SECRET_NAME`), and without it names none
+([#368](https://github.com/elixir-cloud-aai/TESK/issues/368)). Taskmasters
+up to 0.13.0 ignore the name and mount the secret `aws-secret` into the
+filer of every task whenever it exists in the namespace, also without
+`storage: s3` (for example, one created for something else); taskmasters
+that read the name mount the S3 secret only with `storage: s3`. The secret's
+name is a value now, `s3.secretName` (default `aws-secret`), and
+`s3.createSecret: false` mounts a secret that you create instead of one
+from `charts/tesk/s3-config/` (see [S3](deployment.md#s3)). A name other
+than `aws-secret` needs a taskmaster after 0.13.0: the chart fails with
+older ones.
+
+Deployments with `storage: s3` need no changes: the secret keeps the name
+`aws-secret` and its content, and the API's pod restarts once, for the new
+variable. Deployments without `storage: s3` render as before.
+
+If you created a secret `aws-secret` yourself, without `storage: s3`, for
+the filers to use: set `storage: s3` and `s3.createSecret: false` before
+you upgrade to a taskmaster that reads the name, or the filers get no S3
+credentials with it. If a secret `aws-secret` exists in TESK's namespace
+for another reason, remove or rename it while your taskmasters are 0.13.0
+or older: they mount it into every filer.
+
 ### Finished tasks are deleted after 7 days
 
 `tesk.taskTtlSeconds` defaults to `604800` (7 days) now; it was empty,
