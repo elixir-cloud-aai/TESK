@@ -419,6 +419,13 @@ s3:
   createSecret: false
 ```
 
+On a release that already uses `storage: s3` with the chart's secret, the
+upgrade that sets `s3.createSecret: false` deletes the chart's `aws-secret`
+(it drops out of the release), and the filers mount it as optional: tasks
+started before you create your own `aws-secret` get no S3 credentials, and
+their S3 inputs and outputs fail. Create your secret right after that
+upgrade, at a time when no tasks are submitted.
+
 The secret has the fixed name `aws-secret`, so only one release per
 namespace can use S3. Taskmasters up to 0.13.0 mount a secret `aws-secret`
 whenever it exists in the namespace, also without `storage: s3`, for example

@@ -30,7 +30,9 @@ Deployments without `storage: s3` render as before.
 
 If you created a secret `aws-secret` yourself, without `storage: s3`, for
 the filers to use: set `storage: s3` and `s3.createSecret: false`, so that
-the filers keep it with a taskmaster that reads the name. If a secret
+the filers keep it with a taskmaster that reads the name. To switch a
+release that uses the chart's secret to your own, see [S3](deployment.md#s3)
+(the upgrade deletes the chart's secret). If a secret
 `aws-secret` exists in TESK's namespace for another reason, remove or
 rename it: taskmasters up to 0.13.0 mount it into every filer.
 
