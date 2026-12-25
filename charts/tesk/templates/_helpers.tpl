@@ -328,6 +328,35 @@ secret.
 {{- end -}}
 
 {{/*
+Name of the secret with the S3 configuration and credentials that the
+taskmasters mount into the filers (#368): `s3.secretName`, or `aws-secret`
+if it is null (unset), with `storage: s3` only; empty without it, so that
+the chart creates no secret and names none to the taskmasters. Fails on an
+empty or invalid name, and on a name other than `aws-secret` with a
+taskmaster up to 0.13.0, which mounts `aws-secret` by name (tags that aren't
+versions count as newer).
+*/}}
+{{- define "tesk.s3SecretName" -}}
+{{- if eq (toString .Values.storage) "s3" -}}
+{{- $s3 := default dict .Values.s3 -}}
+{{- $name := "aws-secret" -}}
+{{- if not (kindIs "invalid" $s3.secretName) -}}
+{{- $name = toString $s3.secretName -}}
+{{- end -}}
+{{- if not $name -}}
+{{- fail "s3.secretName is empty: name the secret with the S3 configuration (null uses aws-secret), or set storage to something other than s3 for none" -}}
+{{- end -}}
+{{- if not (and (le (len $name) 253) (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $name)) -}}
+{{- fail (printf "s3.secretName (%s) is not a valid name of a secret (lower-case letters, digits, '-' and '.', at most 253 characters)" $name) -}}
+{{- end -}}
+{{- if and (ne $name "aws-secret") (include "tesk.taskmasterBefore" (dict "root" . "version" "0.13.1")) -}}
+{{- fail (printf "s3.secretName (%s) needs a taskmaster after 0.13.0, not %s (tesk.taskmaster.image.tag): earlier taskmasters mount only the secret aws-secret into the filers. Keep s3.secretName aws-secret, or upgrade the taskmaster and filer" $name (include "tesk.taskmasterImageTag" .)) -}}
+{{- end -}}
+{{- $name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Selector labels of the API's pods, as in `helm create`: they tell the pods
 of different releases apart. Selectors can't change after an install.
 */}}

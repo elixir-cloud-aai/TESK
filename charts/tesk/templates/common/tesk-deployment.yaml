@@ -12,6 +12,7 @@ whole chart */ -}}
 tags that aren't versions (`tesk.apiReportsVersion`) */ -}}
 {{- $tag := include "tesk.apiImageTag" . -}}
 {{- $ftpSecretName := include "tesk.ftpSecretName" . -}}
+{{- $s3SecretName := include "tesk.s3SecretName" . -}}
 {{- $executorSecurityContext := include "tesk.executorSecurityContext" . -}}
 {{- $serviceInfo := include "tesk.serviceInfo" . -}}
 {{- $authzCredentialSecret := include "tesk.authzCredentialSecret" . -}}
@@ -209,6 +210,13 @@ spec:
         {{- with .Values.ftp.netrcSecret }}
         - name: TESK_API_TASKMASTER_ENVIRONMENT_NETRC_SECRET_NAME
           value: {{ . }}
+        {{- end }}
+        {{- /* The secret that the taskmasters mount into the filers for S3,
+        with storage s3 only (#368): taskmasters after 0.13.0 mount none
+        without it; earlier ones ignore it and mount aws-secret if it exists */}}
+        {{- if $s3SecretName }}
+        - name: TESK_API_TASKMASTER_ENVIRONMENT_TESK_S3_SECRET_NAME
+          value: {{ $s3SecretName | quote }}
         {{- end }}
         {{- /* The Swagger UI's provider endpoints and scopes: only when set,
         so that tesk-api's defaults apply otherwise */}}
