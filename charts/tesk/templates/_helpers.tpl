@@ -328,6 +328,20 @@ secret.
 {{- end -}}
 
 {{/*
+Name of the secret with the S3 configuration and credentials that the
+taskmasters mount into the filers (#368): `aws-secret`, with `storage: s3`
+only; empty without it, so that the chart creates no secret and names none
+to the taskmasters (TESK_S3_SECRET_NAME). Taskmasters up to 0.13.0 ignore
+the name and mount `aws-secret` by name. The name stays fixed until a
+taskmaster release reads it.
+*/}}
+{{- define "tesk.s3SecretName" -}}
+{{- if eq (toString .Values.storage) "s3" -}}
+aws-secret
+{{- end -}}
+{{- end -}}
+
+{{/*
 Selector labels of the API's pods, as in `helm create`: they tell the pods
 of different releases apart. Selectors can't change after an install.
 */}}

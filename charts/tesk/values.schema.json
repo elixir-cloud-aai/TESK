@@ -130,7 +130,24 @@
     },
     "storage": {
       "$ref": "#/$defs/scalar",
-      "description": "Storage backend that the chart sets up: s3, openstack, or anything else for none"
+      "description": "Storage backend that the chart sets up: s3 (mounts the secret aws-secret into the filers), openstack, or anything else for none"
+    },
+    "s3": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "S3 credentials of the filers, with storage s3 only",
+      "properties": {
+        "createSecret": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the chart creates the secret aws-secret from the files in s3-config/; false mounts a secret aws-secret that you create; null is true"
+        }
+      },
+      "additionalProperties": false
     },
     "storageClass": {
       "$ref": "#/$defs/scalar",

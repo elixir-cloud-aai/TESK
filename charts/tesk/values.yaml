@@ -21,12 +21,19 @@ fullnameOverride: ""
 # tes.example.org
 hostName: ""
 
-# Storage backend that the chart sets up: `s3` creates the secret `aws-secret`
-# from the files in `s3-config/` (a fixed name, which the filer reads: one
-# release per namespace can use it), `openstack` a default storage class
-# `<prefix>-gold` for OpenStack Cinder (one per cluster); anything else
-# (e.g., `none`) adds nothing
+# Storage backend that the chart sets up: `s3` mounts the secret
+# `aws-secret` into the filer of every task (see `s3`), `openstack` creates a
+# default storage class `<prefix>-gold` for OpenStack Cinder (one per
+# cluster); anything else (e.g., `none`) adds nothing
 storage: none
+
+# S3 credentials of the filers, with `storage: s3` only: every task gets
+# them (see docs/deployment.md, "S3")
+s3:
+  # Whether the chart creates the secret `aws-secret` from the files in
+  # `s3-config/`; false mounts a secret `aws-secret` that you create in the
+  # release's namespace (keys `config` and `credentials`)
+  createSecret: true
 
 # Storage class of the tasks' PVCs; empty uses the cluster's default class
 storageClass:

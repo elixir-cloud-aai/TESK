@@ -260,6 +260,7 @@ def test_defaults() -> None:
     for name in (
         "TESK_API_TASKMASTER_FTP_SECRET_NAME",
         "TESK_API_TASKMASTER_ENVIRONMENT_NETRC_SECRET_NAME",
+        "TESK_API_TASKMASTER_ENVIRONMENT_TESK_S3_SECRET_NAME",
         "TESK_API_TASKMASTER_ENVIRONMENT_TRANSFER_PVC_NAME",
         "TESK_API_TASKMASTER_ENVIRONMENT_STORAGE_CLASS_NAME",
     ):
@@ -4173,6 +4174,27 @@ def test_node_port() -> None:
     assert service["ports"] == [{"port": 8080, "nodePort": 31567}]
 
 
+# The taskmasters' variable with the name of the secret that the filers
+# mount for S3 (#368): only with `storage: s3`, so that taskmasters that
+# read it mount no secret otherwise
+S3_SECRET_VARIABLE = "TESK_API_TASKMASTER_ENVIRONMENT_TESK_S3_SECRET_NAME"  # noqa: S105
+
+
+def _s3_chart(tmp_path: Path) -> Path:
+    """Copy the chart with S3 configuration files.
+
+    Args:
+        tmp_path: A directory for the copy.
+
+    Returns:
+        The copy.
+    """
+    chart = copy_chart(tmp_path)
+    for name in ("config", "credentials"):
+        (chart / "s3-config" / name).write_text("[default]\n")
+    return chart
+
+
 def test_storage_s3(tmp_path: Path) -> None:
     """S3 storage renders the secret from the files in `s3-config/`."""
     chart = tmp_path / "tesk"
@@ -4188,7 +4210,89 @@ def test_storage_s3(tmp_path: Path) -> None:
     assert {name: base64.b64decode(value).decode() for name, value in data.items()} == (
         files
     )
+    # The taskmasters get the secret's name (#368); taskmasters up to 0.13.0
+    # ignore the variable and mount `aws-secret` by name
+    assert env(manifests)[S3_SECRET_VARIABLE] == "aws-secret"
     assert find(render(chart=chart), "Secret", "aws-secret") is None
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("--set", "storage=none"),
+        ("--set", "storage=openstack"),
+        ("--set", "storage=S3"),
+        ("--set", "s3.createSecret=true"),
+        ("--set", "s3.createSecret=false"),
+    ],
+)
+def test_storage_without_s3(args: tuple[str, ...], tmp_path: Path) -> None:
+    """Without `storage: s3`, the chart names no S3 secret (#368).
+
+    It creates no secret and names none to the taskmasters, also when the S3
+    values are set, so that taskmasters that read the name mount no secret
+    that exists in the namespace for another reason.
+
+    Args:
+        args: Values without `storage: s3`.
+        tmp_path: A directory for a copy of the chart with S3 files.
+    """
+    manifests = render(*args, chart=_s3_chart(tmp_path))
+    assert S3_SECRET_VARIABLE not in env(manifests)
+    assert not [m for m in manifests if m["kind"] == "Secret"]
+
+
+@pytest.mark.parametrize(
+    ("args", "created"),
+    [
+        ((), True),
+        (("--set", "s3=null"), True),
+        (("--set", "s3.createSecret=null"), True),
+        (("--set", "s3.createSecret=false"), False),
+    ],
+)
+def test_storage_s3_create_secret(
+    args: tuple[str, ...], created: bool, tmp_path: Path
+) -> None:
+    """`s3.createSecret: false` mounts a secret `aws-secret` of the operator.
+
+    Args:
+        args: Values of `s3`.
+        created: Whether the chart creates the secret.
+        tmp_path: A directory for a copy of the chart with S3 files.
+    """
+    manifests = render("--set", "storage=s3", *args, chart=_s3_chart(tmp_path))
+    assert env(manifests)[S3_SECRET_VARIABLE] == "aws-secret"
+    secrets = [m["metadata"]["name"] for m in manifests if m["kind"] == "Secret"]
+    assert secrets == (["aws-secret"] if created else [])
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ("--set", "s3.secretName=tesk-s3"),
+            "at '/s3': additional properties 'secretName' not allowed",
+        ),
+        (("--set", "s3.createSecret=yes"), "at '/s3/createSecret': got string, want"),
+    ],
+)
+def test_storage_s3_invalid(
+    args: tuple[str, ...], message: str, tmp_path: Path
+) -> None:
+    """The schema refuses unknown keys and non-booleans under `s3`.
+
+    The secret's name isn't a value yet: no taskmaster release reads it.
+
+    Args:
+        args: Invalid S3 values.
+        message: Part of the expected error.
+        tmp_path: A directory for a copy of the chart with S3 files.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--set", "storage=s3", *args, chart=_s3_chart(tmp_path))
+    assert message in error.value.stderr
 
 
 def test_storage_openstack() -> None:
@@ -5005,9 +5109,9 @@ def _names(manifests: list[Manifest]) -> set[tuple[str, str]]:
     return {(m["kind"], m["metadata"]["name"]) for m in manifests}
 
 
-# Objects whose names are fixed, as others read them by name: the filer
-# mounts the secret `aws-secret`, and tasks reach the host's FTP server as
-# `ftp`
+# Objects whose names are fixed, as others read them by name: taskmasters
+# mount the secret `aws-secret` into the filers (#368), and tasks reach the
+# host's FTP server as `ftp`
 FIXED_NAMES = {("Secret", "aws-secret"), ("Service", "ftp"), ("Endpoints", "ftp")}
 
 

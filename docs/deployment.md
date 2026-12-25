@@ -408,9 +408,41 @@ MinIO, …). Set `storage: s3` and put the AWS CLI's [`config` and
 `credentials`
 files](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html)
 into `charts/tesk/s3-config/` (templates: `config-TEMPLATE`,
-`credentials-TEMPLATE`); the chart creates the secret `aws-secret` from them.
-The filer reads the secret by this fixed name, so only one release per
-namespace can use S3.
+`credentials-TEMPLATE`); the chart creates the secret `aws-secret` from them
+and names it to the taskmasters, which mount it into the filer of every
+task. To create the secret yourself (keys `config` and `credentials`), set
+`s3.createSecret: false`:
+
+```yaml
+storage: s3
+s3:
+  createSecret: false
+```
+
+On a release that already uses `storage: s3` with the chart's secret, the
+upgrade that sets `s3.createSecret: false` deletes the chart's `aws-secret`
+(it drops out of the release), and the filers mount it as optional: tasks
+started before you create your own `aws-secret` get no S3 credentials, and
+their S3 inputs and outputs fail. Create your secret right after that
+upgrade, at a time when no tasks are submitted.
+
+The secret has the fixed name `aws-secret`, so only one release per
+namespace can use S3. Taskmasters up to 0.13.0 mount a secret `aws-secret`
+whenever it exists in the namespace, also without `storage: s3`, for example
+one created for something else: keep the name `aws-secret` free in TESK's
+namespace unless it holds the filers' S3 credentials. Without `storage: s3`,
+the chart names no S3 secret to the taskmasters, so that a taskmaster that
+reads the name ([#368](https://github.com/elixir-cloud-aai/TESK/issues/368))
+mounts none.
+
+!!! warning "Every task gets the same S3 credentials"
+    The filer of every task gets the secret, so every user who may create
+    tasks can read and write whatever its keys reach, also data of other
+    users' tasks. Give the keys only the buckets and rights that all of
+    them may have, and prefer presigned (or otherwise per-task) HTTPS URLs
+    in the tasks' inputs and outputs to shared keys: they grant access to
+    the objects of one task only, and TESK needs no S3 credentials for
+    them.
 
 ## Authentication and authorisation
 
