@@ -36,6 +36,55 @@ release that uses the chart's secret to your own, see [S3](deployment.md#s3)
 `aws-secret` exists in TESK's namespace for another reason, remove or
 rename it: taskmasters up to 0.13.0 mount it into every filer.
 
+### `.netrc` credentials over HTTP(S)
+
+The new value `ftp.httpHosts` lists the hosts that the filer sends their
+credentials from the `.netrc` file (`ftp.netrcSecret`) to over HTTP(S)
+([#372](https://github.com/elixir-cloud-aai/TESK/issues/372)). The chart
+passes it to the taskmasters as `TESK_HTTP_HOSTS`. Deployments without
+`ftp.netrcSecret` need no changes.
+
+**Nothing changes with the default images** (taskmaster and filer 0.13.0),
+which ignore the value. Newer ones send no `.netrc` credentials over HTTP(S)
+without it, and never use the file's `default` entry, neither over HTTP(S)
+nor over FTP. The chart's notes warn if `ftp.netrcSecret` is set and
+`ftp.httpHosts` is empty. So before you use newer images, if you set
+`ftp.netrcSecret`:
+
+1. If the file has a `default` entry, replace it with a `machine` entry for
+   each server that needs it, in lower case, then change its password: images
+   up to 0.13.0 send it to any server without an entry that a task names, so
+   treat it as exposed. This is worth doing now, with any images. As long as
+   you use images up to 0.13.0, write entries for HTTP(S) without a port:
+   these images ignore entries with one over HTTP(S).
+2. If tasks use `https://` or `http://` URLs with credentials from the
+   file, list their hosts:
+
+    ```yaml
+    ftp:
+      httpHosts:
+        - data.example.org
+        - http://files.internal:8080
+    ```
+
+3. If tasks also use one of these hosts over FTP, list it in `ftp.hosts`,
+   too, with the port if it isn't 21; otherwise, its FTP logins become
+   anonymous. The hosts in `ftp.hosts` also get the account of
+   `ftp.classicFtpSecret`, if you use one and the file has no entry for the
+   host and port. Other FTP servers with an entry in the file still need no
+   listing.
+4. With newer images, give entries that are only for HTTPS a port (`machine
+   data.example.org:443`), or list their hosts in `ftp.httpHosts`: otherwise,
+   a task with an `ftp://` URL for the host can still send them over FTP,
+   unencrypted.
+
+See [FTP](configuration.md#ftp-ftp) for the form of the entries, and the
+[upgrade notes of the
+filer](https://github.com/elixir-cloud-aai/tesk-core/blob/a92d1aba131810b25b8caaed8b57cf47c89e84f4/docs/upgrading.md#netrc-credentials-over-https-only-for-listed-hosts)
+for more. They were written before this value: where they tell you to add
+`TESK_HTTP_HOSTS` to the API's Deployment by hand, set `ftp.httpHosts`
+instead, and remove the variable if you added it.
+
 ### Finished tasks are deleted after 7 days
 
 `tesk.taskTtlSeconds` defaults to `604800` (7 days) now; it was empty,

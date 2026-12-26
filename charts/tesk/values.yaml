@@ -513,9 +513,20 @@ ftp:
   # e.g., [ftp.example.org]: `host` or `host:port` (IPv6 addresses in
   # brackets), matched exactly, ignoring case; an entry without a port
   # matches port 21 only. Empty: the credentials are sent to no host, and the
-  # filer logs in anonymously. Not needed for `.netrc`. Takes effect with
-  # taskmaster and filer images newer than v0.10.6
+  # filer logs in anonymously. Takes effect with taskmaster and filer images
+  # newer than v0.10.6. Not needed for `.netrc`, except, with images newer
+  # than 0.13.0, for hosts that `httpHosts` names and that tasks also use
+  # over FTP
   hosts: []
+  # The hosts that the filer sends their credentials from the `.netrc` file
+  # to over HTTP(S), e.g., [data.example.org, store.example.org:8443]:
+  # `host` or `host:port` for HTTPS (port 443 without one), or either after
+  # `http://` for plain HTTP, which is unencrypted. Empty: no host gets them
+  # over HTTP(S). Takes effect with taskmaster and filer images newer than
+  # 0.13.0; earlier ones (also the default images) ignore it and send them
+  # to every host with an entry. An entry for a host that isn't listed can
+  # still go over FTP (see docs/configuration.md)
+  httpHosts: []
   # If you run FTP locally, outside of Kubernetes, and need a DNS entry for it
   # (because your workflow engine might not like the IP address), the chart
   # can create a Service without a selector, named `ftp` (a fixed name, so

@@ -56,7 +56,7 @@ helm upgrade --install tesk charts/tesk \
   info](configuration.md#service-info-serviceinfo)): at least its `id`,
   `organization`, `contactUrl` and `environment`.
 - Some settings are files in the chart directory rather than values: the
-  `.netrc` file for FTP (`charts/tesk/ftp/.netrc`) and the S3 configuration
+  `.netrc` file (`charts/tesk/ftp/.netrc`) and the S3 configuration
   (`charts/tesk/s3-config/`). Edit or add them before installing.
 
 The names of the objects start with the release name (e.g., `tesk-api` and
@@ -376,7 +376,12 @@ credentials in one of two ways:
 - **`.netrc` file**, which can hold credentials for several servers: set
   `ftp.netrcSecret` (e.g., `netrc-secret`) and `ftp.classicFtpSecret: ""`,
   and put the file at `charts/tesk/ftp/.netrc` (template:
-  `charts/tesk/ftp/.netrc-TEMPLATE`).
+  `charts/tesk/ftp/.netrc-TEMPLATE`). Don't use a `default` entry: any
+  user who may create tasks could have it sent to a server of their own.
+  The filer uses the file for `http://` and `https://` URLs, too: list the
+  hosts that need it in `ftp.httpHosts`. Images up to 0.13.0, also the
+  default ones, ignore the list and send the credentials to every host
+  with an entry (see [FTP](configuration.md#ftp-ftp)).
 
 With both names empty, FTP is off. For an FTP server on the host of a
 development cluster, see [Local FTP server](local_ftp.md).
