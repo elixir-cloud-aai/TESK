@@ -315,15 +315,18 @@ credentials on these hosts.
   unencrypted;
 - never uses the file's `default` entry.
 
-An entry for a host that isn't in `ftp.httpHosts` can still be sent over FTP,
-to a task's `ftp://` URL for that host. Remove entries that you don't need,
-and give an entry that is only for HTTPS its port (`machine
-data.example.org:443`).
+With these images, an entry for a host that isn't in `ftp.httpHosts` can
+still be sent over FTP, to a task's `ftp://` URL for that host. Remove
+entries that you don't need, and give an entry that is only for HTTPS its
+port (`machine data.example.org:443`). An invalid entry in `ftp.httpHosts`
+that the chart doesn't refuse, such as a mistyped IPv6 address, makes FTP
+logins with the file anonymous for all servers that aren't in `ftp.hosts`.
 
 Earlier images, also the chart's default ones, ignore `ftp.httpHosts`. Over
 HTTP(S), they use only entries without a port, for every port of the host,
-and send the credentials of a `default` entry to every other host that a
-task names.
+so don't add ports to entries for HTTPS yet, and send the credentials of a
+`default` entry to every other host that a task names. Over FTP, they send
+an entry without a port also if it is meant for HTTPS.
 
 ### Ingress (`ingress`)
 
