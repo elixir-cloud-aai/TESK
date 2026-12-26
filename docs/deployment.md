@@ -376,7 +376,11 @@ credentials in one of two ways:
 - **`.netrc` file**, which can hold credentials for several servers: set
   `ftp.netrcSecret` (e.g., `netrc-secret`) and `ftp.classicFtpSecret: ""`,
   and put the file at `charts/tesk/ftp/.netrc` (template:
-  `charts/tesk/ftp/.netrc-TEMPLATE`).
+  `charts/tesk/ftp/.netrc-TEMPLATE`). Don't use a `default` entry: any
+  user who may create tasks could have it sent to a server of their own.
+  The filer uses the file for `http://` and `https://` URLs, too: list the
+  hosts that need it in `ftp.httpHosts` (see
+  [FTP](configuration.md#ftp-ftp)).
 
 With both names empty, FTP is off. For an FTP server on the host of a
 development cluster, see [Local FTP server](local_ftp.md).

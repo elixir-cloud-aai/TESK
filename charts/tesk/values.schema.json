@@ -1167,7 +1167,18 @@
             "type": "string",
             "pattern": "^(\\[[0-9A-Fa-f:.]+\\]|[^\\[\\]:,@/?#*\\s\\x00-\\x1f\\x7f]+)(:0*(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$"
           },
-          "description": "Hosts (host or host:port, without user information, path, whitespace or empty port) that the FTP credentials of classicFtpSecret are sent to; empty sends them to no host"
+          "description": "Hosts (host or host:port, without user information, path, whitespace or empty port) that the FTP credentials of classicFtpSecret are sent to; empty sends them to no host. Also needed for hosts of httpHosts that get their .netrc credentials over FTP"
+        },
+        "httpHosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^(https?://)?(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9._-]+)(:0*(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?$"
+          },
+          "description": "Hosts (host or host:port for HTTPS, or either after http:// for plain HTTP) that get their credentials of the .netrc file over HTTP(S); empty sends them to no host. Ignored by taskmaster and filer images up to 0.13.0"
         },
         "username": {
           "$ref": "#/$defs/scalar",

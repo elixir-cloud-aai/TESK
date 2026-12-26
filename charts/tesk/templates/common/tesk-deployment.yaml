@@ -207,6 +207,11 @@ spec:
         - name: TESK_API_TASKMASTER_ENVIRONMENT_TESK_FTP_HOSTS
           value: {{ join "," . | quote }}
         {{- end }}
+        {{- /* Taskmasters up to 0.13.0 ignore it */}}
+        {{- with .Values.ftp.httpHosts }}
+        - name: TESK_API_TASKMASTER_ENVIRONMENT_TESK_HTTP_HOSTS
+          value: {{ join "," . | quote }}
+        {{- end }}
         {{- with .Values.ftp.netrcSecret }}
         - name: TESK_API_TASKMASTER_ENVIRONMENT_NETRC_SECRET_NAME
           value: {{ . }}

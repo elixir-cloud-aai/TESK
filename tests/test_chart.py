@@ -4386,6 +4386,68 @@ def test_ftp_hosts_invalid(args: tuple[str, ...]) -> None:
         render(*args)
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ((), None),
+        (("--set-json", "ftp.httpHosts=[]"), None),
+        (("--set", "ftp.httpHosts=null"), None),
+        (("--set", "ftp.netrcSecret=netrc"), None),
+        (("--set", "ftp.httpHosts={data.example.org}"), "data.example.org"),
+        (
+            (
+                "--set-json",
+                'ftp.httpHosts=["data.example.org:8443","http://files.internal:8080",'
+                '"https://store.example.org","[2001:db8::1]:443"]',
+            ),
+            "data.example.org:8443,http://files.internal:8080,"
+            "https://store.example.org,[2001:db8::1]:443",
+        ),
+    ],
+)
+def test_http_hosts(args: tuple[str, ...], expected: str | None) -> None:
+    """`ftp.httpHosts` reaches the taskmaster as `TESK_HTTP_HOSTS`, if not empty.
+
+    Args:
+        args: The `helm template` arguments.
+        expected: The value of the variable, or `None` if it is not set.
+    """
+    variables = env(render(*args))
+    assert variables.get("TESK_API_TASKMASTER_ENVIRONMENT_TESK_HTTP_HOSTS") == expected
+    assert "TESK_API_TASKMASTER_ENVIRONMENT_TESK_FTP_HOSTS" not in variables
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"data.example.org"',
+        "[1]",
+        '["a,b"]',
+        '[""]',
+        '["ftp://data.example.org"]',
+        '["http://"]',
+        '["https://user@data.example.org"]',
+        '["https://data.example.org/"]',
+        '["https://data.example.org/path"]',
+        '[" data.example.org"]',
+        '["data.example.org:"]',
+        '["data.example.org:0"]',
+        '["data.example.org:65536"]',
+        '["2001:db8::1"]',
+        '["*.example.org"]',
+        '["b\\u00fccher.example"]',
+    ],
+)
+def test_http_hosts_invalid(value: str) -> None:
+    """Other `ftp.httpHosts` entries, which the filer would ignore, fail.
+
+    Args:
+        value: The value, as JSON.
+    """
+    with pytest.raises(subprocess.CalledProcessError):
+        render("--set-json", f"ftp.httpHosts={value}")
+
+
 # Filer tags for cases with a taskmaster of another tag: `dev` isn't a
 # release version, so the chart doesn't check that it is of the
 # taskmaster's release
@@ -4400,6 +4462,15 @@ CORE_0_11 = (
 CORE_DEV = (
     *("--set", "tesk.taskmaster.image.tag=dev"),
     *("--set", "tesk.filer.image.tag=dev"),
+)
+# The last release that ignores `ftp.httpHosts`, and one after it
+CORE_0_13 = (
+    *("--set", "tesk.taskmaster.image.tag=0.13.0"),
+    *("--set", "tesk.filer.image.tag=0.13.0"),
+)
+CORE_0_14 = (
+    *("--set", "tesk.taskmaster.image.tag=0.14.0"),
+    *("--set", "tesk.filer.image.tag=0.14.0"),
 )
 FILER_OLD = ("--set", "tesk.filer.image.tag=v0.10.6")
 FILER_OLD_BARE = ("--set", "tesk.filer.image.tag=0.10.6")
@@ -4571,6 +4642,69 @@ def test_notes_ftp_hosts_old_images(
     else:
         assert "ftp.hosts is set" not in text
     assert "ftp.hosts is set" not in notes(*args, tmp_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("args", "warned"),
+    [
+        ((), False),
+        (("--set", "ftp.netrcSecret=netrc"), True),
+        (("--set", "ftp.netrcSecret=netrc", *CORE_DEV), True),
+        (
+            (
+                *("--set", "ftp.netrcSecret=netrc"),
+                *("--set", "ftp.httpHosts={data.example.org}"),
+            ),
+            False,
+        ),
+    ],
+)
+def test_notes_http_hosts(tmp_path: Path, args: tuple[str, ...], warned: bool) -> None:
+    """The notes warn about a `.netrc` secret without `ftp.httpHosts`.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+        args: The `helm template` arguments.
+        warned: Whether the notes warn.
+    """
+    text = notes(*args, tmp_path=tmp_path)
+    assert ("ftp.httpHosts is empty" in text) is warned
+
+
+@pytest.mark.parametrize(
+    ("args", "keys"),
+    [
+        (
+            CORE_0_13,
+            ["tesk.taskmaster.image.tag", "tesk.filer.image.tag"],
+        ),
+        (
+            ("--set", "tesk.taskmaster.image.tag=v0.13.0@sha256:ab", *FILER_DEV),
+            ["tesk.taskmaster.image.tag"],
+        ),
+        (CORE_DEV, []),
+        (CORE_0_14, []),
+    ],
+)
+def test_notes_http_hosts_old_images(
+    tmp_path: Path, args: tuple[str, ...], keys: list[str]
+) -> None:
+    """The notes warn if `ftp.httpHosts` is set, but images are too old for it.
+
+    Releases up to 0.13.0 ignore it; other tags are assumed to support it.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+        args: Further `helm template` arguments (image tags).
+        keys: The keys of the old image tags that the warning names.
+    """
+    hosts = ("--set", "ftp.httpHosts={data.example.org}")
+    text = notes(*hosts, *args, tmp_path=tmp_path)
+    if keys:
+        assert f"WARNING: ftp.httpHosts is set, but {' and '.join(keys)} " in text
+    else:
+        assert "ftp.httpHosts is set" not in text
+    assert "ftp.httpHosts is set" not in notes(*args, tmp_path=tmp_path)
 
 
 def test_ftp_secret() -> None:

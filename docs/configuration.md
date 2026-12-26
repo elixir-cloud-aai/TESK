@@ -278,7 +278,8 @@ serviceInfo:
 | --- | --- | --- |
 | `ftp.classicFtpSecret` | null | Name of the secret with the FTP username and password, created from `ftp.username` and `ftp.password` if one of them is set (none without credentials); null uses `<prefix>-ftp`, empty or `false` creates none. Taskmasters before 0.12.0 give the filer jobs the credentials as values instead of referencing the secret: the notes warn. |
 | `ftp.netrcSecret` | empty | Name of the secret with a `.netrc` file, created from `charts/tesk/ftp/.netrc`; empty creates none. |
-| `ftp.hosts` | `[]` | Hosts that the filer sends the credentials of `ftp.classicFtpSecret` to, e.g. `[ftp.example.org]` (see below); empty sends them to no host. Not needed for `.netrc`. |
+| `ftp.hosts` | `[]` | Hosts that the filer sends the credentials of `ftp.classicFtpSecret` to, e.g. `[ftp.example.org]` (see below); empty sends them to no host. Not needed for `.netrc`, except for hosts in `ftp.httpHosts` that tasks also use over FTP (see below). |
+| `ftp.httpHosts` | `[]` | Hosts that the filer sends their credentials from the `.netrc` file to over HTTP(S), e.g. `[data.example.org]` (see below); empty sends them to no host. Ignored by taskmaster and filer images up to 0.13.0, also the default ones. |
 | `ftp.username` | none | FTP username (put it into `secrets.yaml`). If neither a username nor a password is set, the chart creates no FTP secret, and tesk-api gets none; either one creates it. |
 | `ftp.password` | none | FTP password (put it into `secrets.yaml`). |
 | `ftp.hostIp` | empty | IP of an FTP server outside the cluster, as pods see the host; creates a Service `ftp` for it, so that tasks can use `ftp://ftp/...` (see [Local FTP server](local_ftp.md)). |
@@ -293,6 +294,28 @@ in anonymously unless a `.netrc` file has credentials for the host (see
 and filer images newer than v0.10.6 (`tesk.taskmaster.image.tag`,
 `tesk.filer.image.tag`); earlier ones ignore it and send the credentials to
 every FTP host.
+
+Each entry of `ftp.httpHosts` is `host` or `host:port` and stands for HTTPS,
+without a port for port 443. For plain HTTP, put `http://` before it (port
+80 without one), e.g. `http://files.internal:8080`: the credentials then
+cross the network unencrypted. Hosts match as in `ftp.hosts`; write
+internationalized names in their ASCII form (`xn--...`). Every user who may
+create tasks can use the credentials on these hosts.
+
+`ftp.httpHosts` takes effect with taskmaster and filer images newer than
+0.13.0. With these, the filer
+
+- sends credentials over HTTP(S) only to hosts in `ftp.httpHosts` that have
+  an entry of their own in the `.netrc` file (see
+  [Credentials](https://github.com/elixir-cloud-aai/tesk-core/blob/a92d1aba131810b25b8caaed8b57cf47c89e84f4/docs/filer.md#credentials)
+  in the filer's docs);
+- uses the entry of a host in `ftp.httpHosts` for FTP only if `ftp.hosts`
+  lists the host, too, because FTP is unencrypted;
+- never uses the file's `default` entry.
+
+Earlier images, also the chart's default ones, ignore `ftp.httpHosts`: they
+send the credentials over HTTP(S) to every host with an entry, and those of
+a `default` entry to every other host that a task names.
 
 ### Ingress (`ingress`)
 

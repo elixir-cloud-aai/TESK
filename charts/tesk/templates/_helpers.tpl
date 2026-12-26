@@ -520,6 +520,31 @@ host, and logs in anonymously. Set ftp.hosts to the hosts of the FTP
 account, or use a .netrc file (ftp.netrcSecret); see
 https://tesk.readthedocs.io/en/latest/upgrading/#ftp-credentials-go-only-to-configured-hosts
 {{- end }}
+{{- /* Releases of the taskmaster and filer (X.Y.Z, compared as
+`tesk.tagVersion`) up to 0.13.0 ignore ftp.httpHosts; other tags (e.g., dev)
+are assumed to support it */ -}}
+{{- $noHttpHosts := list -}}
+{{- range $component := list "taskmaster" "filer" -}}
+{{- $tag := include "tesk.tagVersion" (dig $component "image" "tag" "" $.Values.tesk) -}}
+{{- if and (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.13.0" $tag) -}}
+{{- $noHttpHosts = append $noHttpHosts (printf "tesk.%s.image.tag" $component) -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.ftp.netrcSecret (not .Values.ftp.httpHosts) }}
+
+WARNING: ftp.netrcSecret is set, but ftp.httpHosts is empty. With taskmaster
+and filer images newer than 0.13.0, the filer sends the credentials of the
+.netrc file over HTTP(S) to no host. If tasks need them for http:// or
+https:// URLs, set ftp.httpHosts to the hosts; FTP doesn't need it. See
+https://tesk.readthedocs.io/en/latest/upgrading/#netrc-credentials-over-https
+{{- end }}
+{{- if and .Values.ftp.httpHosts $noHttpHosts }}
+
+WARNING: ftp.httpHosts is set, but {{ join " and " $noHttpHosts }} {{ ternary "is" "are" (eq (len $noHttpHosts) 1) }}
+0.13.0 or older, which ignores ftp.httpHosts: the filer sends the .netrc
+credentials over HTTP(S) to every host with an entry, and those of a default
+entry to every other host that a task names, as before.
+{{- end }}
 {{- /* A secret named in the values, but no credentials for it: the chart
 creates and passes on none (`tesk.ftpSecretName`), also not a secret of
 that name made outside the chart */ -}}
