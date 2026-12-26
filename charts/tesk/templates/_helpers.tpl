@@ -139,6 +139,23 @@ text */ -}}
 {{- include "tesk.tagBefore" (dict "tag" (include "tesk.taskmasterImageTag" .root) "version" .version) -}}
 {{- end -}}
 
+{{- /* The keys of the taskmaster's and filer's image tags that are releases
+(X.Y.Z, compared as `tesk.tagVersion`) up to `version`, as a JSON array;
+other tags (e.g., dev) are assumed to be newer. Arguments: `root` (the
+chart's context) and `version` (X.Y.Z) */ -}}
+{{- define "tesk.oldCoreImages" -}}
+{{- $keys := list -}}
+{{- $version := .version -}}
+{{- $tesk := .root.Values.tesk -}}
+{{- range $component := list "taskmaster" "filer" -}}
+{{- $tag := include "tesk.tagVersion" (dig $component "image" "tag" "" $tesk) -}}
+{{- if and (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare (printf "<=%s" $version) $tag) -}}
+{{- $keys = append $keys (printf "tesk.%s.image.tag" $component) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $keys -}}
+{{- end -}}
+
 {{- /* "true" if the tag of tesk-api's image is a release that reports the
 version of its build in the service info when the file sets none
 (elixir-cloud-aai/tesk-api#246, TESK#354): a SemVer version of
@@ -520,16 +537,8 @@ host, and logs in anonymously. Set ftp.hosts to the hosts of the FTP
 account, or use a .netrc file (ftp.netrcSecret); see
 https://tesk.readthedocs.io/en/latest/upgrading/#ftp-credentials-go-only-to-configured-hosts
 {{- end }}
-{{- /* Releases of the taskmaster and filer (X.Y.Z, compared as
-`tesk.tagVersion`) up to 0.13.0 ignore ftp.httpHosts; other tags (e.g., dev)
-are assumed to support it */ -}}
-{{- $noHttpHosts := list -}}
-{{- range $component := list "taskmaster" "filer" -}}
-{{- $tag := include "tesk.tagVersion" (dig $component "image" "tag" "" $.Values.tesk) -}}
-{{- if and (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.13.0" $tag) -}}
-{{- $noHttpHosts = append $noHttpHosts (printf "tesk.%s.image.tag" $component) -}}
-{{- end -}}
-{{- end -}}
+{{- /* Releases up to 0.13.0 ignore ftp.httpHosts */ -}}
+{{- $noHttpHosts := include "tesk.oldCoreImages" (dict "root" . "version" "0.13.0") | fromJsonArray -}}
 {{- if and .Values.ftp.netrcSecret (not .Values.ftp.httpHosts) }}
 
 WARNING: ftp.netrcSecret is set, but ftp.httpHosts is empty. With taskmaster
@@ -538,12 +547,17 @@ and filer images newer than 0.13.0, the filer sends the credentials of the
 https:// URLs, set ftp.httpHosts to the hosts; FTP doesn't need it. See
 https://tesk.readthedocs.io/en/latest/upgrading/#netrc-credentials-over-https
 {{- end }}
-{{- if and .Values.ftp.httpHosts $noHttpHosts }}
+{{- if and .Values.ftp.httpHosts .Values.ftp.netrcSecret $noHttpHosts }}
 
 WARNING: ftp.httpHosts is set, but {{ join " and " $noHttpHosts }} {{ ternary "is" "are" (eq (len $noHttpHosts) 1) }}
-0.13.0 or older, which ignores ftp.httpHosts: the filer sends the .netrc
+0.13.0 or older, which ignores ftp.httpHosts:
+{{- if has "tesk.filer.image.tag" $noHttpHosts }} the filer sends the .netrc
 credentials over HTTP(S) to every host with an entry, and those of a default
 entry to every other host that a task names, as before.
+{{- else }} the filer gets no hosts, and
+sends the .netrc credentials over HTTP(S) to no host.
+{{- end }} Use taskmaster and
+filer images newer than 0.13.0.
 {{- end }}
 {{- /* A secret named in the values, but no credentials for it: the chart
 creates and passes on none (`tesk.ftpSecretName`), also not a secret of
@@ -566,16 +580,9 @@ Swagger UI's client as a public client, remove auth.clientSecret from your
 values, and rotate the secret at your identity provider; see
 https://tesk.readthedocs.io/en/latest/upgrading/#swagger-ui-client-secret-deprecated
 {{- end }}
-{{- /* Release tags (X.Y.Z, compared as `tesk.tagVersion`) up to v0.10.6
-ignore ftp.hosts, tesk.filerHttpTimeout, tesk.taskTtlSeconds and
-tesk.maxQueueSeconds; others (e.g., dev) are assumed to support them */ -}}
-{{- $oldImages := list -}}
-{{- range $component := list "taskmaster" "filer" -}}
-{{- $tag := include "tesk.tagVersion" (dig $component "image" "tag" "" $.Values.tesk) -}}
-{{- if and (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.10.6" $tag) -}}
-{{- $oldImages = append $oldImages (printf "tesk.%s.image.tag" $component) -}}
-{{- end -}}
-{{- end -}}
+{{- /* Releases up to v0.10.6 ignore ftp.hosts, tesk.filerHttpTimeout,
+tesk.taskTtlSeconds and tesk.maxQueueSeconds */ -}}
+{{- $oldImages := include "tesk.oldCoreImages" (dict "root" . "version" "0.10.6") | fromJsonArray -}}
 {{- if and .Values.ftp.hosts $oldImages }}
 
 WARNING: ftp.hosts is set, but {{ join " and " $oldImages }} {{ ternary "is" "are" (eq (len $oldImages) 1) }}

@@ -52,9 +52,11 @@ nor over FTP. The chart's notes warn if `ftp.netrcSecret` is set and
 `ftp.netrcSecret`:
 
 1. If the file has a `default` entry, replace it with a `machine` entry for
-   each server that needs it, then change its password: images up to 0.13.0
-   send it to any server without an entry that a task names, so treat it as
-   exposed. This is worth doing now, with any images.
+   each server that needs it, in lower case, then change its password: images
+   up to 0.13.0 send it to any server without an entry that a task names, so
+   treat it as exposed. This is worth doing now, with any images. As long as
+   you use images up to 0.13.0, write entries for HTTP(S) without a port:
+   these images ignore entries with one over HTTP(S).
 2. If tasks use `https://` or `http://` URLs with credentials from the
    file, list their hosts:
 
@@ -66,14 +68,22 @@ nor over FTP. The chart's notes warn if `ftp.netrcSecret` is set and
     ```
 
 3. If tasks also use one of these hosts over FTP, list it in `ftp.hosts`,
-   too; otherwise, its FTP logins become anonymous. Other FTP servers with
-   an entry in the file still need no listing.
+   too, with the port if it isn't 21; otherwise, its FTP logins become
+   anonymous. The hosts in `ftp.hosts` also get the account of
+   `ftp.classicFtpSecret`, if you use one and the file has no entry for the
+   host and port. Other FTP servers with an entry in the file still need no
+   listing.
+4. With newer images, give entries that are only for HTTPS a port (`machine
+   data.example.org:443`), or list their hosts in `ftp.httpHosts`: otherwise,
+   a task with an `ftp://` URL for the host can still send them over FTP,
+   unencrypted.
 
 See [FTP](configuration.md#ftp-ftp) for the form of the entries, and the
 [upgrade notes of the
 filer](https://github.com/elixir-cloud-aai/tesk-core/blob/a92d1aba131810b25b8caaed8b57cf47c89e84f4/docs/upgrading.md#netrc-credentials-over-https-only-for-listed-hosts)
-for more. If you set `TESK_API_TASKMASTER_ENVIRONMENT_TESK_HTTP_HOSTS` on
-the API's Deployment by hand, use the value instead.
+for more. They were written before this value: where they tell you to add
+`TESK_HTTP_HOSTS` to the API's Deployment by hand, set `ftp.httpHosts`
+instead, and remove the variable if you added it.
 
 ### Finished tasks are deleted after 7 days
 

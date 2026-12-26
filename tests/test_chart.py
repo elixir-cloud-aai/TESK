@@ -4434,6 +4434,8 @@ def test_http_hosts(args: tuple[str, ...], expected: str | None) -> None:
         '["data.example.org:0"]',
         '["data.example.org:65536"]',
         '["2001:db8::1"]',
+        '["[1]"]',
+        '["https://[:]:443"]',
         '["*.example.org"]',
         '["b\\u00fccher.example"]',
     ],
@@ -4672,39 +4674,56 @@ def test_notes_http_hosts(tmp_path: Path, args: tuple[str, ...], warned: bool) -
 
 
 @pytest.mark.parametrize(
-    ("args", "keys"),
+    ("args", "keys", "sent_to"),
     [
         (
             CORE_0_13,
             ["tesk.taskmaster.image.tag", "tesk.filer.image.tag"],
+            "to every host with an entry",
+        ),
+        (
+            (
+                *("--set", "tesk.taskmaster.image.tag=dev"),
+                *("--set", "tesk.filer.image.tag=0.13.0"),
+            ),
+            ["tesk.filer.image.tag"],
+            "to every host with an entry",
         ),
         (
             ("--set", "tesk.taskmaster.image.tag=v0.13.0@sha256:ab", *FILER_DEV),
             ["tesk.taskmaster.image.tag"],
+            "to no host",
         ),
-        (CORE_DEV, []),
-        (CORE_0_14, []),
+        (CORE_DEV, [], ""),
+        (CORE_0_14, [], ""),
     ],
 )
 def test_notes_http_hosts_old_images(
-    tmp_path: Path, args: tuple[str, ...], keys: list[str]
+    tmp_path: Path, args: tuple[str, ...], keys: list[str], sent_to: str
 ) -> None:
     """The notes warn if `ftp.httpHosts` is set, but images are too old for it.
 
-    Releases up to 0.13.0 ignore it; other tags are assumed to support it.
+    Releases up to 0.13.0 ignore it; other tags are assumed to support it. An
+    old filer sends the credentials everywhere, a newer one with an old
+    taskmaster, which doesn't pass on the hosts, nowhere.
 
     Args:
         tmp_path: A directory for a copy of the chart.
         args: Further `helm template` arguments (image tags).
         keys: The keys of the old image tags that the warning names.
+        sent_to: Where the filer sends the credentials, as the warning says.
     """
     hosts = ("--set", "ftp.httpHosts={data.example.org}")
-    text = notes(*hosts, *args, tmp_path=tmp_path)
+    netrc = ("--set", "ftp.netrcSecret=netrc")
+    text = notes(*hosts, *netrc, *args, tmp_path=tmp_path)
     if keys:
         assert f"WARNING: ftp.httpHosts is set, but {' and '.join(keys)} " in text
+        assert sent_to in " ".join(text.split())
     else:
         assert "ftp.httpHosts is set" not in text
-    assert "ftp.httpHosts is set" not in notes(*args, tmp_path=tmp_path)
+    # Without the hosts, or without a `.netrc` file, there is nothing to say
+    assert "ftp.httpHosts is set" not in notes(*netrc, *args, tmp_path=tmp_path)
+    assert "ftp.httpHosts is set" not in notes(*hosts, *args, tmp_path=tmp_path)
 
 
 def test_ftp_secret() -> None:

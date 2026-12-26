@@ -279,7 +279,7 @@ serviceInfo:
 | `ftp.classicFtpSecret` | null | Name of the secret with the FTP username and password, created from `ftp.username` and `ftp.password` if one of them is set (none without credentials); null uses `<prefix>-ftp`, empty or `false` creates none. Taskmasters before 0.12.0 give the filer jobs the credentials as values instead of referencing the secret: the notes warn. |
 | `ftp.netrcSecret` | empty | Name of the secret with a `.netrc` file, created from `charts/tesk/ftp/.netrc`; empty creates none. |
 | `ftp.hosts` | `[]` | Hosts that the filer sends the credentials of `ftp.classicFtpSecret` to, e.g. `[ftp.example.org]` (see below); empty sends them to no host. Not needed for `.netrc`, except for hosts in `ftp.httpHosts` that tasks also use over FTP (see below). |
-| `ftp.httpHosts` | `[]` | Hosts that the filer sends their credentials from the `.netrc` file to over HTTP(S), e.g. `[data.example.org]` (see below); empty sends them to no host. Ignored by taskmaster and filer images up to 0.13.0, also the default ones. |
+| `ftp.httpHosts` | `[]` | Hosts that the filer sends their credentials from the `.netrc` file to over HTTP(S), for example `[data.example.org]` (see below); empty sends them to no host. Ignored by taskmaster and filer images up to 0.13.0, also the default ones. |
 | `ftp.username` | none | FTP username (put it into `secrets.yaml`). If neither a username nor a password is set, the chart creates no FTP secret, and tesk-api gets none; either one creates it. |
 | `ftp.password` | none | FTP password (put it into `secrets.yaml`). |
 | `ftp.hostIp` | empty | IP of an FTP server outside the cluster, as pods see the host; creates a Service `ftp` for it, so that tasks can use `ftp://ftp/...` (see [Local FTP server](local_ftp.md)). |
@@ -297,10 +297,11 @@ every FTP host.
 
 Each entry of `ftp.httpHosts` is `host` or `host:port` and stands for HTTPS,
 without a port for port 443. For plain HTTP, put `http://` before it (port
-80 without one), e.g. `http://files.internal:8080`: the credentials then
-cross the network unencrypted. Hosts match as in `ftp.hosts`; write
-internationalized names in their ASCII form (`xn--...`). Every user who may
-create tasks can use the credentials on these hosts.
+80 without one), for example `http://files.internal:8080`: the credentials
+then cross the network unencrypted. Hosts match as in `ftp.hosts`, but the
+`.netrc` file must have them in lower case; write internationalized names in
+their ASCII form (`xn--...`). Every user who may create tasks can use the
+credentials on these hosts.
 
 `ftp.httpHosts` takes effect with taskmaster and filer images newer than
 0.13.0. With these, the filer
@@ -310,12 +311,19 @@ create tasks can use the credentials on these hosts.
   [Credentials](https://github.com/elixir-cloud-aai/tesk-core/blob/a92d1aba131810b25b8caaed8b57cf47c89e84f4/docs/filer.md#credentials)
   in the filer's docs);
 - uses the entry of a host in `ftp.httpHosts` for FTP only if `ftp.hosts`
-  lists the host, too, because FTP is unencrypted;
+  lists the host, too (with the port if it isn't 21), because FTP is
+  unencrypted;
 - never uses the file's `default` entry.
 
-Earlier images, also the chart's default ones, ignore `ftp.httpHosts`: they
-send the credentials over HTTP(S) to every host with an entry, and those of
-a `default` entry to every other host that a task names.
+An entry for a host that isn't in `ftp.httpHosts` can still be sent over FTP,
+to a task's `ftp://` URL for that host. Remove entries that you don't need,
+and give an entry that is only for HTTPS its port (`machine
+data.example.org:443`).
+
+Earlier images, also the chart's default ones, ignore `ftp.httpHosts`. Over
+HTTP(S), they use only entries without a port, for every port of the host,
+and send the credentials of a `default` entry to every other host that a
+task names.
 
 ### Ingress (`ingress`)
 
@@ -390,7 +398,7 @@ of Helm charts (`app.kubernetes.io/version`, `app.kubernetes.io/managed-by`,
 | File | For |
 | --- | --- |
 | `secrets.yaml` (passed with `-f`) | `ftp.username`, `ftp.password`, `auth.clientId`. |
-| `charts/tesk/ftp/.netrc` | FTP credentials as a `.netrc` file, with `ftp.netrcSecret`. |
+| `charts/tesk/ftp/.netrc` | FTP and HTTP(S) credentials as a `.netrc` file, with `ftp.netrcSecret`. |
 | `charts/tesk/s3-config/config`, `credentials` | S3 configuration and credentials, with `storage: s3` (unless `s3.createSecret` is `false`). |
 | Secret of `authz.decisionService.credentialSecret` | Bearer credential for the decision service, created by you in the release's namespace (see [Decision service](deployment.md#decision-service)). |
 | `charts/tesk/tls-secret.yaml-TEMPLATE` | Template of a TLS secret, if you create it yourself: copy it to `charts/tesk/tls-secret.yaml`, which Git and `helm package` leave out, and apply it with kubectl. |

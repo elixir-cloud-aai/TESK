@@ -524,7 +524,8 @@ ftp:
   # `http://` for plain HTTP, which is unencrypted. Empty: no host gets them
   # over HTTP(S). Takes effect with taskmaster and filer images newer than
   # 0.13.0; earlier ones (also the default images) ignore it and send them
-  # to every host with an entry
+  # to every host with an entry. An entry for a host that isn't listed can
+  # still go over FTP (see docs/configuration.md)
   httpHosts: []
   # If you run FTP locally, outside of Kubernetes, and need a DNS entry for it
   # (because your workflow engine might not like the IP address), the chart

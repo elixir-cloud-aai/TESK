@@ -57,6 +57,7 @@ Pods are created by the jobs, not directly.
 
 The task's PVC holds its inputs, outputs and working files while it runs,
 and is deleted afterwards. To exchange files with the outside, the filer
-supports HTTP(S), FTP (with credentials of one account, or a `.netrc` file),
-S3, and `file://` paths on a PVC shared with a workflow engine (see
+supports HTTP(S) (with credentials from a `.netrc` file), FTP (with
+credentials of one account, or a `.netrc` file), S3, and `file://` paths on
+a PVC shared with a workflow engine (see
 [Storage backends](deployment.md#storage-backends)).
