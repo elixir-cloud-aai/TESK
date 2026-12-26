@@ -4413,7 +4413,11 @@ def test_http_hosts(args: tuple[str, ...], expected: str | None) -> None:
         expected: The value of the variable, or `None` if it is not set.
     """
     variables = env(render(*args))
-    assert variables.get("TESK_API_TASKMASTER_ENVIRONMENT_TESK_HTTP_HOSTS") == expected
+    name = "TESK_API_TASKMASTER_ENVIRONMENT_TESK_HTTP_HOSTS"
+    if expected is None:
+        assert name not in variables
+    else:
+        assert variables[name] == expected
     assert "TESK_API_TASKMASTER_ENVIRONMENT_TESK_FTP_HOSTS" not in variables
 
 
@@ -4724,6 +4728,44 @@ def test_notes_http_hosts_old_images(
     # Without the hosts, or without a `.netrc` file, there is nothing to say
     assert "ftp.httpHosts is set" not in notes(*netrc, *args, tmp_path=tmp_path)
     assert "ftp.httpHosts is set" not in notes(*hosts, *args, tmp_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("tag", "old"),
+    [
+        # Pre-releases, as tesk-core tags them, and as SemVer
+        ("0.13.0rc1", True),
+        ("v0.13.0b2", True),
+        ("0.13.0-rc.1", True),
+        ("0.13.0-alpha.1@sha256:ab", True),
+        ("0.12.0a1", True),
+        ("0.14.0rc1", False),
+        ("0.14.0-rc.1", False),
+        # Builds of later commits
+        ("dev", False),
+        ("latest", False),
+        ("sha-a92d1aba131810b25b8caaed8b57cf47c89e84f4", False),
+        ("0.13.0-5-ga92d1ab", False),
+        ("0.13.0-dev", False),
+        ("0.13.0-custom", False),
+    ],
+)
+def test_notes_http_hosts_tags(tmp_path: Path, tag: str, old: bool) -> None:
+    """Pre-releases count as their release, builds after a release as newer.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+        tag: The tag of the taskmaster and filer images.
+        old: Whether the images ignore `ftp.httpHosts`.
+    """
+    text = notes(
+        *("--set", "ftp.httpHosts={data.example.org}"),
+        *("--set", "ftp.netrcSecret=netrc"),
+        *("--set", f"tesk.taskmaster.image.tag={tag}"),
+        *("--set", f"tesk.filer.image.tag={tag}"),
+        tmp_path=tmp_path,
+    )
+    assert ("WARNING: ftp.httpHosts is set, but" in text) is old
 
 
 def test_ftp_secret() -> None:

@@ -140,16 +140,19 @@ text */ -}}
 {{- end -}}
 
 {{- /* The keys of the taskmaster's and filer's image tags that are releases
-(X.Y.Z, compared as `tesk.tagVersion`) up to `version`, as a JSON array;
-other tags (e.g., dev) are assumed to be newer. Arguments: `root` (the
+(X.Y.Z, compared as `tesk.tagVersion`) up to `version`, as a JSON array.
+Pre-releases count as their release (X.Y.ZrcN, as tesk-core tags them, or
+X.Y.Z-rc.N). Other tags are assumed to be newer: dev, sha-<commit>, and
+builds after a release (e.g., X.Y.Z-5-g0123abc). Arguments: `root` (the
 chart's context) and `version` (X.Y.Z) */ -}}
 {{- define "tesk.oldCoreImages" -}}
 {{- $keys := list -}}
 {{- $version := .version -}}
 {{- $tesk := .root.Values.tesk -}}
+{{- $release := "^([0-9]+\\.[0-9]+\\.[0-9]+)(-?(a|b|rc|alpha|beta)[.-]?[0-9]*)?$" -}}
 {{- range $component := list "taskmaster" "filer" -}}
 {{- $tag := include "tesk.tagVersion" (dig $component "image" "tag" "" $tesk) -}}
-{{- if and (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare (printf "<=%s" $version) $tag) -}}
+{{- if and (regexMatch $release $tag) (semverCompare (printf "<=%s" $version) (regexReplaceAll $release $tag "${1}")) -}}
 {{- $keys = append $keys (printf "tesk.%s.image.tag" $component) -}}
 {{- end -}}
 {{- end -}}
