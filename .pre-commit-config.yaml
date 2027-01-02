@@ -21,7 +21,7 @@ repos:
         args: [--markdown-linebreak-ext=md]
         exclude: ^source/tesk-core/
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339  # frozen: v0.17.8
     hooks:
       # The Python code of this repository: the docs hooks and the tests
       # (not the copy of tesk-core in `source/`)
@@ -30,7 +30,7 @@ repos:
       - id: ruff-format
         exclude: ^source/
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: 745eface02aef23e168a8afb6b5737818efbea95  # frozen: v0.11.0.1
+    rev: 8dc88d495a00d8777322d609d3bbeb32fe16bfda  # frozen: v0.12.0.1
     hooks:
       # The shell scripts of this repository (e.g., `tests/smoke/`), not the
       # copy of tesk-core in `source/`
