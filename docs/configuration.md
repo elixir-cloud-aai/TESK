@@ -33,7 +33,8 @@ the resources, `ingress.annotations`) take any keys.
 | `fullnameOverride` | `""` | Replaces the prefix of the names of the objects (see [Names of the objects](#names-of-the-objects)). |
 | `hostName` | `""` | Host name (FQDN) of the API, for the Ingress or the OpenShift Route. Empty gives the Ingress a rule for every host name, and the Route a generated one: the notes warn. |
 | `storageClass` | empty | Storage class of the tasks' PVCs; empty uses the cluster's default storage class. |
-| `storage` | `none` | `s3` creates the secret `aws-secret` from `charts/tesk/s3-config/` (see [S3](deployment.md#s3)); `openstack` creates a default storage class `<prefix>-gold` for OpenStack Cinder (one release per cluster may do so). Anything else adds nothing. |
+| `storage` | `none` | `s3` creates the secret `aws-secret` from `charts/tesk/s3-config/` and names it to the taskmasters, which mount it into the filer of every task (see [S3](deployment.md#s3)); `openstack` creates a default storage class `<prefix>-gold` for OpenStack Cinder (one release per cluster may do so). Anything else adds nothing, and names no S3 secret to the taskmasters (taskmasters up to 0.13.0 still mount a secret `aws-secret` that exists in the namespace, see [S3](deployment.md#s3)). |
+| `s3.createSecret` | `true` | Whether the chart creates the secret `aws-secret` from `charts/tesk/s3-config/`; `false` mounts a secret `aws-secret` that you create in the release's namespace (keys `config` and `credentials`). Only with `storage: s3`. |
 
 ### API and tasks (`tesk`)
 
@@ -62,7 +63,7 @@ the resources, `ingress.annotations`) take any keys.
 | `tesk.filerRetries` | `2` | Retries of a filer's job on errors, while staging inputs or outputs. |
 | `tesk.filerHttpTimeout` | empty | Timeout of the filer's HTTP(S) requests, in seconds, a positive number up to 1000000 (strings as plain decimals, e.g. `"600"`): for connecting and for each read, not for the whole transfer. Empty uses the filer's default, 300 seconds. Takes effect with taskmaster and filer images newer than v0.10.6 (see [Filer](tesk-core/filer.md#https)). |
 | `tesk.keepFailedPvcs` | `false` (the taskmaster's default) | `true` keeps the PVCs of tasks that fail or are cancelled, e.g. to inspect their files; delete them by hand then. `false` lets the taskmaster delete them. Applies to tasks created after the API pod restarted with it (tasks keep the settings of the pod that created them). Takes effect with taskmaster images newer than v0.10.6; older ones always keep them (see [Upgrading](upgrading.md#newer-taskmaster-images-delete-the-pvcs-of-failed-tasks)). Also as the strings `"true"` and `"false"`, or empty (false); other values fail the schema check. |
-| `tesk.taskTtlSeconds` | empty | Seconds (0 to 2147483647) after which Kubernetes deletes a finished task's jobs and pods; the task is then gone from the API. Empty keeps finished tasks. Applies to tasks created after the API's pod restarted with it. Recommended: hours or days, e.g., `86400` (a day). Needs taskmaster images newer than v0.10.6. See [Deleting finished tasks](deployment.md#deleting-finished-tasks). |
+| `tesk.taskTtlSeconds` | `604800` (7 days) | Seconds (0 to 2147483647) after which Kubernetes deletes a finished task's jobs and pods, which frees the storage of its PVC; the task is then gone from the API, with its state and logs. Empty (`""`) or null keeps finished tasks, and their storage, until you delete them. Applies to tasks created after the API's pod restarted with it. Use hours or days, e.g., `86400` (a day). Needs taskmaster images newer than v0.10.6. See [Deleting finished tasks](deployment.md#deleting-finished-tasks). |
 | `tesk.maxQueueSeconds` | empty | Seconds (1 to 2147483647) that a pod of a task may wait for a node (or, from taskmaster 0.13.0 on, a job of a task may go without a pod that Kubernetes creates, e.g., while a quota is used up) before the task fails with `SYSTEM_ERROR`. Empty waits forever. Pods that Kubernetes refuses for good end the task at once (see [Pods that Kubernetes refuses](deployment.md#pods-that-kubernetes-refuses)). Applies to tasks created after the API's pod restarted with it. Needs taskmaster images newer than v0.10.6 and tesk-api newer than 1.1. See [Tasks that can't be scheduled](deployment.md#tasks-that-cant-be-scheduled). |
 | `tesk.strategy` | `type: Recreate` | Update strategy of the API's Deployment (`type` and `rollingUpdate` of a Kubernetes `DeploymentStrategy`; other keys fail the schema check). `Recreate` stops the old API pod before the new one starts, a short downtime of the API on every rollout, so that no older API serves tasks of a newer taskmaster; one upgrade to tesk-api 2.0.0 and taskmaster 0.12.0 needs it (see [Upgrading](upgrading.md#api-update-strategy-recreate)). `type: RollingUpdate` (optionally with `rollingUpdate.maxSurge` and `maxUnavailable`) keeps the API available, e.g. once the API and the taskmaster are upgraded; `rollingUpdate` with `Recreate` fails the installation. Null leaves Kubernetes' default (`RollingUpdate`), as charts up to 0.3.0 did. |
 | `tesk.resources` | 1 CPU and `2048Mi` memory, as requests and limits | Resources of the API's container (`requests` and `limits`, as in Kubernetes; further resources, e.g., `ephemeral-storage`, are passed on too). |
@@ -277,7 +278,8 @@ serviceInfo:
 | --- | --- | --- |
 | `ftp.classicFtpSecret` | null | Name of the secret with the FTP username and password, created from `ftp.username` and `ftp.password` if one of them is set (none without credentials); null uses `<prefix>-ftp`, empty or `false` creates none. Taskmasters before 0.12.0 give the filer jobs the credentials as values instead of referencing the secret: the notes warn. |
 | `ftp.netrcSecret` | empty | Name of the secret with a `.netrc` file, created from `charts/tesk/ftp/.netrc`; empty creates none. |
-| `ftp.hosts` | `[]` | Hosts that the filer sends the credentials of `ftp.classicFtpSecret` to, e.g. `[ftp.example.org]` (see below); empty sends them to no host. Not needed for `.netrc`. |
+| `ftp.hosts` | `[]` | Hosts that the filer sends the credentials of `ftp.classicFtpSecret` to, e.g. `[ftp.example.org]` (see below); empty sends them to no host. Not needed for `.netrc`, except for hosts in `ftp.httpHosts` that tasks also use over FTP (see below). |
+| `ftp.httpHosts` | `[]` | Hosts that the filer sends their credentials from the `.netrc` file to over HTTP(S), for example `[data.example.org]` (see below); empty sends them to no host. Ignored by taskmaster and filer images up to 0.13.0, also the default ones. |
 | `ftp.username` | none | FTP username (put it into `secrets.yaml`). If neither a username nor a password is set, the chart creates no FTP secret, and tesk-api gets none; either one creates it. |
 | `ftp.password` | none | FTP password (put it into `secrets.yaml`). |
 | `ftp.hostIp` | empty | IP of an FTP server outside the cluster, as pods see the host; creates a Service `ftp` for it, so that tasks can use `ftp://ftp/...` (see [Local FTP server](local_ftp.md)). |
@@ -292,6 +294,39 @@ in anonymously unless a `.netrc` file has credentials for the host (see
 and filer images newer than v0.10.6 (`tesk.taskmaster.image.tag`,
 `tesk.filer.image.tag`); earlier ones ignore it and send the credentials to
 every FTP host.
+
+Each entry of `ftp.httpHosts` is `host` or `host:port` and stands for HTTPS,
+without a port for port 443. For plain HTTP, put `http://` before it (port
+80 without one), for example `http://files.internal:8080`: the credentials
+then cross the network unencrypted. Hosts match as in `ftp.hosts`, but the
+`.netrc` file must have them in lower case; write internationalized names in
+their ASCII form (`xn--...`). Every user who may create tasks can use the
+credentials on these hosts.
+
+`ftp.httpHosts` takes effect with taskmaster and filer images newer than
+0.13.0. With these, the filer
+
+- sends credentials over HTTP(S) only to hosts in `ftp.httpHosts` that have
+  an entry of their own in the `.netrc` file (see
+  [Credentials](https://github.com/elixir-cloud-aai/tesk-core/blob/a92d1aba131810b25b8caaed8b57cf47c89e84f4/docs/filer.md#credentials)
+  in the filer's docs);
+- uses the entry of a host in `ftp.httpHosts` for FTP only if `ftp.hosts`
+  lists the host, too (with the port if it isn't 21), because FTP is
+  unencrypted;
+- never uses the file's `default` entry.
+
+With these images, an entry for a host that isn't in `ftp.httpHosts` can
+still be sent over FTP, to a task's `ftp://` URL for that host. Remove
+entries that you don't need, and give an entry that is only for HTTPS its
+port (`machine data.example.org:443`). An invalid entry in `ftp.httpHosts`
+that the chart doesn't refuse, such as a mistyped IPv6 address, makes FTP
+logins with the file anonymous for all servers that aren't in `ftp.hosts`.
+
+Earlier images, also the chart's default ones, ignore `ftp.httpHosts`. Over
+HTTP(S), they use only entries without a port, for every port of the host,
+so don't add ports to entries for HTTPS yet, and send the credentials of a
+`default` entry to every other host that a task names. Over FTP, they send
+an entry without a port also if it is meant for HTTPS.
 
 ### Ingress (`ingress`)
 
@@ -328,16 +363,17 @@ and a `nameOverride` with capital letters, fail the installation unless
 | Ingress, or OpenShift Route | `<prefix>` | `tesk` | `prod-tesk` |
 | StorageClass (`storage: openstack`) | `<prefix>-gold` | `tesk-gold` | `prod-tesk-gold` |
 | Secret with the `.netrc` file | `ftp.netrcSecret` | | |
-| Secret with the S3 configuration (`storage: s3`) | `aws-secret` (fixed) | | |
+| Secret with the S3 configuration (`storage: s3`; none with `s3.createSecret: false`) | `aws-secret` (fixed) | | |
 | Service and Endpoints of a local FTP server (`ftp.hostIp`) | `ftp` (fixed) | | |
 
 The chart passes the names that the taskmasters need (service account, FTP
-secret, `.netrc` secret) on to tesk-api. Two names are fixed, because others
-read them by name: the filer mounts the secret `aws-secret`, and tasks
-reach a local FTP server as `ftp://ftp/`. So several releases can share a
-namespace, but only one of them can use `storage: s3` or `ftp.hostIp`, and
-the secrets named in the values (`ftp.classicFtpSecret`, `ftp.netrcSecret`)
-need names of their own in each release. `storage: openstack` creates a
+secret, `.netrc` secret, S3 secret) on to tesk-api. Two names are fixed,
+because others read them by name: the taskmasters mount the secret
+`aws-secret` into the filers, and tasks reach a local FTP server as
+`ftp://ftp/`. So several releases can share a namespace, but only one of
+them can use `storage: s3` or `ftp.hostIp`, and the secrets named in the
+values (`ftp.classicFtpSecret`, `ftp.netrcSecret`) need names of their own
+in each release. `storage: openstack` creates a
 default storage class for the whole cluster: use it in one release only.
 Each release also needs a `hostName` (or `ingress.path`) of its own, as
 Ingresses with the same host and path clash, and a release name that gives
@@ -365,8 +401,8 @@ of Helm charts (`app.kubernetes.io/version`, `app.kubernetes.io/managed-by`,
 | File | For |
 | --- | --- |
 | `secrets.yaml` (passed with `-f`) | `ftp.username`, `ftp.password`, `auth.clientId`. |
-| `charts/tesk/ftp/.netrc` | FTP credentials as a `.netrc` file, with `ftp.netrcSecret`. |
-| `charts/tesk/s3-config/config`, `credentials` | S3 configuration and credentials, with `storage: s3`. |
+| `charts/tesk/ftp/.netrc` | FTP and HTTP(S) credentials as a `.netrc` file, with `ftp.netrcSecret`. |
+| `charts/tesk/s3-config/config`, `credentials` | S3 configuration and credentials, with `storage: s3` (unless `s3.createSecret` is `false`). |
 | Secret of `authz.decisionService.credentialSecret` | Bearer credential for the decision service, created by you in the release's namespace (see [Decision service](deployment.md#decision-service)). |
 | `charts/tesk/tls-secret.yaml-TEMPLATE` | Template of a TLS secret, if you create it yourself: copy it to `charts/tesk/tls-secret.yaml`, which Git and `helm package` leave out, and apply it with kubectl. |
 

@@ -56,7 +56,7 @@ helm upgrade --install tesk charts/tesk \
   info](configuration.md#service-info-serviceinfo)): at least its `id`,
   `organization`, `contactUrl` and `environment`.
 - Some settings are files in the chart directory rather than values: the
-  `.netrc` file for FTP (`charts/tesk/ftp/.netrc`) and the S3 configuration
+  `.netrc` file (`charts/tesk/ftp/.netrc`) and the S3 configuration
   (`charts/tesk/s3-config/`). Edit or add them before installing.
 
 The names of the objects start with the release name (e.g., `tesk-api` and
@@ -208,9 +208,10 @@ tests/smoke/deployment.sh http://localhost:8080/ga4gh/tes/v1
   `sleep`.
 - The tasks (named `deployment check: complete`, `deployment check:
   input`, `deployment check: cancel` and, with `REFUSED_RAM_GB`,
-  `deployment check: refused`) stay in the namespace, as the TES API can't
-  delete tasks:
-  see [Deleting finished tasks](#deleting-finished-tasks). If the script
+  `deployment check: refused`) stay in the namespace until
+  `tesk.taskTtlSeconds` has passed (7 days by default), as the TES API
+  can't delete tasks: see [Deleting finished
+  tasks](#deleting-finished-tasks). If the script
   stops early, it cancels the task that hasn't ended yet (and warns if
   that fails). With a `tesk.taskTtlSeconds` of less than a few minutes,
   a task can be gone from the API before the script has read its final
@@ -375,7 +376,12 @@ credentials in one of two ways:
 - **`.netrc` file**, which can hold credentials for several servers: set
   `ftp.netrcSecret` (e.g., `netrc-secret`) and `ftp.classicFtpSecret: ""`,
   and put the file at `charts/tesk/ftp/.netrc` (template:
-  `charts/tesk/ftp/.netrc-TEMPLATE`).
+  `charts/tesk/ftp/.netrc-TEMPLATE`). Don't use a `default` entry: any
+  user who may create tasks could have it sent to a server of their own.
+  The filer uses the file for `http://` and `https://` URLs, too: list the
+  hosts that need it in `ftp.httpHosts`. Images up to 0.13.0, also the
+  default ones, ignore the list and send the credentials to every host
+  with an entry (see [FTP](configuration.md#ftp-ftp)).
 
 With both names empty, FTP is off. For an FTP server on the host of a
 development cluster, see [Local FTP server](local_ftp.md).
@@ -407,9 +413,41 @@ MinIO, …). Set `storage: s3` and put the AWS CLI's [`config` and
 `credentials`
 files](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html)
 into `charts/tesk/s3-config/` (templates: `config-TEMPLATE`,
-`credentials-TEMPLATE`); the chart creates the secret `aws-secret` from them.
-The filer reads the secret by this fixed name, so only one release per
-namespace can use S3.
+`credentials-TEMPLATE`); the chart creates the secret `aws-secret` from them
+and names it to the taskmasters, which mount it into the filer of every
+task. To create the secret yourself (keys `config` and `credentials`), set
+`s3.createSecret: false`:
+
+```yaml
+storage: s3
+s3:
+  createSecret: false
+```
+
+On a release that already uses `storage: s3` with the chart's secret, the
+upgrade that sets `s3.createSecret: false` deletes the chart's `aws-secret`
+(it drops out of the release), and the filers mount it as optional: tasks
+started before you create your own `aws-secret` get no S3 credentials, and
+their S3 inputs and outputs fail. Create your secret right after that
+upgrade, at a time when no tasks are submitted.
+
+The secret has the fixed name `aws-secret`, so only one release per
+namespace can use S3. Taskmasters up to 0.13.0 mount a secret `aws-secret`
+whenever it exists in the namespace, also without `storage: s3`, for example
+one created for something else: keep the name `aws-secret` free in TESK's
+namespace unless it holds the filers' S3 credentials. Without `storage: s3`,
+the chart names no S3 secret to the taskmasters, so that a taskmaster that
+reads the name ([#368](https://github.com/elixir-cloud-aai/TESK/issues/368))
+mounts none.
+
+!!! warning "Every task gets the same S3 credentials"
+    The filer of every task gets the secret, so every user who may create
+    tasks can read and write whatever its keys reach, also data of other
+    users' tasks. Give the keys only the buckets and rights that all of
+    them may have, and prefer presigned (or otherwise per-task) HTTPS URLs
+    in the tasks' inputs and outputs to shared keys: they grant access to
+    the objects of one task only, and TESK needs no S3 credentials for
+    them.
 
 ## Authentication and authorisation
 
@@ -959,34 +997,52 @@ tesk:
 
 ## Deleting finished tasks
 
-By default, finished tasks stay: their jobs and pods remain in the
-namespace until you delete them. With `tesk.taskTtlSeconds`,
-Kubernetes deletes a task's jobs and pods that many seconds after the task
-finished (completed, failed, or cancelled once its taskmaster had started):
+By default, Kubernetes deletes a task's jobs and pods 7 days after the
+task finished (completed, failed, or cancelled once its taskmaster had
+started): `tesk.taskTtlSeconds` is `604800`. Set another number of
+seconds, or empty to keep finished tasks until you delete them:
 
 ```yaml
 tesk:
   taskTtlSeconds: 86400  # a day
+  # taskTtlSeconds: ""   # keep finished tasks
 ```
 
+The TTL is what frees the storage of finished tasks. A task's PVC stays,
+`Terminating` and counted against a storage quota, as long as the task's
+finished pods exist, and they exist until their jobs are deleted. Without
+a TTL, the PVCs of finished tasks pile up until you delete the tasks; in a
+namespace with a storage quota, new tasks then fail to create their PVCs.
+With taskmaster images that include
+[tesk-core#178](https://github.com/elixir-cloud-aai/tesk-core/pull/178)
+(releases after 0.13.0), the PVC is owned by the taskmaster's job and goes
+with it, also a PVC that `tesk.keepFailedPvcs` keeps and the PVC of a
+taskmaster that failed unexpectedly; with earlier ones, these stay until
+you delete them.
+
 TESK keeps no database: a task whose jobs are deleted is gone from the API
-(`ListTasks` doesn't list it, `GetTask` doesn't find it). Leave the clients
-of the API (e.g., workflow engines) enough time to read the final state and
-logs of their tasks: hours or days rather than seconds or minutes, e.g.,
-`86400` (a day) or `604800` (a week). With `0`, a task disappears as soon as
-it finishes. While Kubernetes deletes a task's jobs, the API can briefly
-report a task that completed as `SYSTEM_ERROR`; a long TTL makes it
-unlikely that clients still read it then.
+(`ListTasks` doesn't list it, `GetTask` doesn't find it), with its state
+and the logs that the API reads from its pods (the executors' output and
+the system logs). Outputs that the filer uploaded to their URLs stay.
+Leave the clients of the API (e.g., workflow engines) and their users
+enough time to read the final state and logs of their tasks: hours or days
+rather than seconds or minutes, e.g., `86400` (a day) or the default of
+7 days. With `0`, a task disappears as soon as it finishes. While
+Kubernetes deletes a task's jobs, the API can briefly report a task that
+completed as `SYSTEM_ERROR`; a long TTL makes it unlikely that clients
+still read it then.
 
 The TTL applies to tasks created after the API's pod restarted with it;
-delete older tasks by hand. `kubectl delete job <task>` deletes a task's
+delete older tasks by hand (see [Finished tasks are deleted after 7
+days](upgrading.md#finished-tasks-are-deleted-after-7-days)).
+`kubectl delete job <task>` deletes a task's
 other jobs with it only if its taskmaster image was newer than v0.10.6.
 For tasks of older taskmasters, also delete the executors' jobs
 (`kubectl delete job -l taskmaster-name=<task>`), the filers' jobs
 (`<task>-inputs-filer`, `<task>-outputs-filer`) and the ConfigMap
-(`<task>`). Some objects of a task stay: PVCs that
-`tesk.keepFailedPvcs` keeps, and, with tesk-api 1.1 and older, the
-ConfigMap with the task's JSON; newer versions delete it with the task
+(`<task>`). Some objects of a task stay: with taskmaster images up to
+0.13.0, PVCs that `tesk.keepFailedPvcs` keeps, and, with tesk-api 1.1 and
+older, the ConfigMap with the task's JSON; newer versions delete it with the task
 ([tesk-api#117](https://github.com/elixir-cloud-aai/tesk-api/issues/117)).
 The value needs taskmaster images newer than v0.10.6; older ones ignore it,
 and the chart's notes warn. See [Deleting finished

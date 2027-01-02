@@ -21,12 +21,19 @@ fullnameOverride: ""
 # tes.example.org
 hostName: ""
 
-# Storage backend that the chart sets up: `s3` creates the secret `aws-secret`
-# from the files in `s3-config/` (a fixed name, which the filer reads: one
-# release per namespace can use it), `openstack` a default storage class
-# `<prefix>-gold` for OpenStack Cinder (one per cluster); anything else
-# (e.g., `none`) adds nothing
+# Storage backend that the chart sets up: `s3` mounts the secret
+# `aws-secret` into the filer of every task (see `s3`), `openstack` creates a
+# default storage class `<prefix>-gold` for OpenStack Cinder (one per
+# cluster); anything else (e.g., `none`) adds nothing
 storage: none
+
+# S3 credentials of the filers, with `storage: s3` only: every task gets
+# them (see docs/deployment.md, "S3")
+s3:
+  # Whether the chart creates the secret `aws-secret` from the files in
+  # `s3-config/`; false mounts a secret `aws-secret` that you create in the
+  # release's namespace (keys `config` and `credentials`)
+  createSecret: true
 
 # Storage class of the tasks' PVCs; empty uses the cluster's default class
 storageClass:
@@ -143,13 +150,15 @@ tesk:
   # files (delete them by hand then); false lets the taskmaster delete them.
   # Taskmaster images up to v0.10.6 always keep them
   keepFailedPvcs: false
-  # Seconds after which Kubernetes deletes a finished task's jobs and pods
-  # (0 to 2147483647). The task is then gone from the API, so leave clients
-  # (e.g., workflow engines) hours to read it: e.g., 86400 (a day) or 604800
-  # (a week). Empty keeps finished tasks. Takes effect with taskmaster images
-  # newer than v0.10.6, for tasks created after the API's pod restarted
-  # with it
-  taskTtlSeconds: ""
+  # Seconds after which Kubernetes deletes a finished task's jobs and pods,
+  # which frees the storage of its PVC (0 to 2147483647); default 604800 (7
+  # days). The task is then gone from the API, with its state and the logs
+  # read from its pods (outputs uploaded to their URLs stay), so leave
+  # clients (e.g., workflow engines) hours or days to read it. Empty ("") or
+  # null keeps finished tasks, and their storage, until you delete them.
+  # Takes effect with taskmaster images newer than v0.10.6, for tasks
+  # created after the API's pod restarted with it
+  taskTtlSeconds: 604800
   # Seconds that a pod of a task may wait for a node (1 to 2147483647) before
   # the task fails with SYSTEM_ERROR, e.g., 3600 (an hour) or 86400 (a day).
   # Empty waits forever. Needs taskmaster images newer than v0.10.6 and a
@@ -504,9 +513,20 @@ ftp:
   # e.g., [ftp.example.org]: `host` or `host:port` (IPv6 addresses in
   # brackets), matched exactly, ignoring case; an entry without a port
   # matches port 21 only. Empty: the credentials are sent to no host, and the
-  # filer logs in anonymously. Not needed for `.netrc`. Takes effect with
-  # taskmaster and filer images newer than v0.10.6
+  # filer logs in anonymously. Takes effect with taskmaster and filer images
+  # newer than v0.10.6. Not needed for `.netrc`, except, with images newer
+  # than 0.13.0, for hosts that `httpHosts` names and that tasks also use
+  # over FTP
   hosts: []
+  # The hosts that the filer sends their credentials from the `.netrc` file
+  # to over HTTP(S), e.g., [data.example.org, store.example.org:8443]:
+  # `host` or `host:port` for HTTPS (port 443 without one), or either after
+  # `http://` for plain HTTP, which is unencrypted. Empty: no host gets them
+  # over HTTP(S). Takes effect with taskmaster and filer images newer than
+  # 0.13.0; earlier ones (also the default images) ignore it and send them
+  # to every host with an entry. An entry for a host that isn't listed can
+  # still go over FTP (see docs/configuration.md)
+  httpHosts: []
   # If you run FTP locally, outside of Kubernetes, and need a DNS entry for it
   # (because your workflow engine might not like the IP address), the chart
   # can create a Service without a selector, named `ftp` (a fixed name, so

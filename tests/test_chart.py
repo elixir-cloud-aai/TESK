@@ -260,6 +260,7 @@ def test_defaults() -> None:
     for name in (
         "TESK_API_TASKMASTER_FTP_SECRET_NAME",
         "TESK_API_TASKMASTER_ENVIRONMENT_NETRC_SECRET_NAME",
+        "TESK_API_TASKMASTER_ENVIRONMENT_TESK_S3_SECRET_NAME",
         "TESK_API_TASKMASTER_ENVIRONMENT_TRANSFER_PVC_NAME",
         "TESK_API_TASKMASTER_ENVIRONMENT_STORAGE_CLASS_NAME",
     ):
@@ -4173,6 +4174,27 @@ def test_node_port() -> None:
     assert service["ports"] == [{"port": 8080, "nodePort": 31567}]
 
 
+# The taskmasters' variable with the name of the secret that the filers
+# mount for S3 (#368): only with `storage: s3`, so that taskmasters that
+# read it mount no secret otherwise
+S3_SECRET_VARIABLE = "TESK_API_TASKMASTER_ENVIRONMENT_TESK_S3_SECRET_NAME"  # noqa: S105
+
+
+def _s3_chart(tmp_path: Path) -> Path:
+    """Copy the chart with S3 configuration files.
+
+    Args:
+        tmp_path: A directory for the copy.
+
+    Returns:
+        The copy.
+    """
+    chart = copy_chart(tmp_path)
+    for name in ("config", "credentials"):
+        (chart / "s3-config" / name).write_text("[default]\n")
+    return chart
+
+
 def test_storage_s3(tmp_path: Path) -> None:
     """S3 storage renders the secret from the files in `s3-config/`."""
     chart = tmp_path / "tesk"
@@ -4188,7 +4210,89 @@ def test_storage_s3(tmp_path: Path) -> None:
     assert {name: base64.b64decode(value).decode() for name, value in data.items()} == (
         files
     )
+    # The taskmasters get the secret's name (#368); taskmasters up to 0.13.0
+    # ignore the variable and mount `aws-secret` by name
+    assert env(manifests)[S3_SECRET_VARIABLE] == "aws-secret"
     assert find(render(chart=chart), "Secret", "aws-secret") is None
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        ("--set", "storage=none"),
+        ("--set", "storage=openstack"),
+        ("--set", "storage=S3"),
+        ("--set", "s3.createSecret=true"),
+        ("--set", "s3.createSecret=false"),
+    ],
+)
+def test_storage_without_s3(args: tuple[str, ...], tmp_path: Path) -> None:
+    """Without `storage: s3`, the chart names no S3 secret (#368).
+
+    It creates no secret and names none to the taskmasters, also when the S3
+    values are set, so that taskmasters that read the name mount no secret
+    that exists in the namespace for another reason.
+
+    Args:
+        args: Values without `storage: s3`.
+        tmp_path: A directory for a copy of the chart with S3 files.
+    """
+    manifests = render(*args, chart=_s3_chart(tmp_path))
+    assert S3_SECRET_VARIABLE not in env(manifests)
+    assert not [m for m in manifests if m["kind"] == "Secret"]
+
+
+@pytest.mark.parametrize(
+    ("args", "created"),
+    [
+        ((), True),
+        (("--set", "s3=null"), True),
+        (("--set", "s3.createSecret=null"), True),
+        (("--set", "s3.createSecret=false"), False),
+    ],
+)
+def test_storage_s3_create_secret(
+    args: tuple[str, ...], created: bool, tmp_path: Path
+) -> None:
+    """`s3.createSecret: false` mounts a secret `aws-secret` of the operator.
+
+    Args:
+        args: Values of `s3`.
+        created: Whether the chart creates the secret.
+        tmp_path: A directory for a copy of the chart with S3 files.
+    """
+    manifests = render("--set", "storage=s3", *args, chart=_s3_chart(tmp_path))
+    assert env(manifests)[S3_SECRET_VARIABLE] == "aws-secret"
+    secrets = [m["metadata"]["name"] for m in manifests if m["kind"] == "Secret"]
+    assert secrets == (["aws-secret"] if created else [])
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ("--set", "s3.secretName=tesk-s3"),
+            "at '/s3': additional properties 'secretName' not allowed",
+        ),
+        (("--set", "s3.createSecret=yes"), "at '/s3/createSecret': got string, want"),
+    ],
+)
+def test_storage_s3_invalid(
+    args: tuple[str, ...], message: str, tmp_path: Path
+) -> None:
+    """The schema refuses unknown keys and non-booleans under `s3`.
+
+    The secret's name isn't a value yet: no taskmaster release reads it.
+
+    Args:
+        args: Invalid S3 values.
+        message: Part of the expected error.
+        tmp_path: A directory for a copy of the chart with S3 files.
+    """
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("--set", "storage=s3", *args, chart=_s3_chart(tmp_path))
+    assert message in error.value.stderr
 
 
 def test_storage_openstack() -> None:
@@ -4282,6 +4386,74 @@ def test_ftp_hosts_invalid(args: tuple[str, ...]) -> None:
         render(*args)
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ((), None),
+        (("--set-json", "ftp.httpHosts=[]"), None),
+        (("--set", "ftp.httpHosts=null"), None),
+        (("--set", "ftp.netrcSecret=netrc"), None),
+        (("--set", "ftp.httpHosts={data.example.org}"), "data.example.org"),
+        (
+            (
+                "--set-json",
+                'ftp.httpHosts=["data.example.org:8443","http://files.internal:8080",'
+                '"https://store.example.org","[2001:db8::1]:443"]',
+            ),
+            "data.example.org:8443,http://files.internal:8080,"
+            "https://store.example.org,[2001:db8::1]:443",
+        ),
+    ],
+)
+def test_http_hosts(args: tuple[str, ...], expected: str | None) -> None:
+    """`ftp.httpHosts` reaches the taskmaster as `TESK_HTTP_HOSTS`, if not empty.
+
+    Args:
+        args: The `helm template` arguments.
+        expected: The value of the variable, or `None` if it is not set.
+    """
+    variables = env(render(*args))
+    name = "TESK_API_TASKMASTER_ENVIRONMENT_TESK_HTTP_HOSTS"
+    if expected is None:
+        assert name not in variables
+    else:
+        assert variables[name] == expected
+    assert "TESK_API_TASKMASTER_ENVIRONMENT_TESK_FTP_HOSTS" not in variables
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '"data.example.org"',
+        "[1]",
+        '["a,b"]',
+        '[""]',
+        '["ftp://data.example.org"]',
+        '["http://"]',
+        '["https://user@data.example.org"]',
+        '["https://data.example.org/"]',
+        '["https://data.example.org/path"]',
+        '[" data.example.org"]',
+        '["data.example.org:"]',
+        '["data.example.org:0"]',
+        '["data.example.org:65536"]',
+        '["2001:db8::1"]',
+        '["[1]"]',
+        '["https://[:]:443"]',
+        '["*.example.org"]',
+        '["b\\u00fccher.example"]',
+    ],
+)
+def test_http_hosts_invalid(value: str) -> None:
+    """Other `ftp.httpHosts` entries, which the filer would ignore, fail.
+
+    Args:
+        value: The value, as JSON.
+    """
+    with pytest.raises(subprocess.CalledProcessError):
+        render("--set-json", f"ftp.httpHosts={value}")
+
+
 # Filer tags for cases with a taskmaster of another tag: `dev` isn't a
 # release version, so the chart doesn't check that it is of the
 # taskmaster's release
@@ -4296,6 +4468,15 @@ CORE_0_11 = (
 CORE_DEV = (
     *("--set", "tesk.taskmaster.image.tag=dev"),
     *("--set", "tesk.filer.image.tag=dev"),
+)
+# The last release that ignores `ftp.httpHosts`, and one after it
+CORE_0_13 = (
+    *("--set", "tesk.taskmaster.image.tag=0.13.0"),
+    *("--set", "tesk.filer.image.tag=0.13.0"),
+)
+CORE_0_14 = (
+    *("--set", "tesk.taskmaster.image.tag=0.14.0"),
+    *("--set", "tesk.filer.image.tag=0.14.0"),
 )
 FILER_OLD = ("--set", "tesk.filer.image.tag=v0.10.6")
 FILER_OLD_BARE = ("--set", "tesk.filer.image.tag=0.10.6")
@@ -4467,6 +4648,124 @@ def test_notes_ftp_hosts_old_images(
     else:
         assert "ftp.hosts is set" not in text
     assert "ftp.hosts is set" not in notes(*args, tmp_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("args", "warned"),
+    [
+        ((), False),
+        (("--set", "ftp.netrcSecret=netrc"), True),
+        (("--set", "ftp.netrcSecret=netrc", *CORE_DEV), True),
+        (
+            (
+                *("--set", "ftp.netrcSecret=netrc"),
+                *("--set", "ftp.httpHosts={data.example.org}"),
+            ),
+            False,
+        ),
+    ],
+)
+def test_notes_http_hosts(tmp_path: Path, args: tuple[str, ...], warned: bool) -> None:
+    """The notes warn about a `.netrc` secret without `ftp.httpHosts`.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+        args: The `helm template` arguments.
+        warned: Whether the notes warn.
+    """
+    text = notes(*args, tmp_path=tmp_path)
+    assert ("ftp.httpHosts is empty" in text) is warned
+
+
+@pytest.mark.parametrize(
+    ("args", "keys", "sent_to"),
+    [
+        (
+            CORE_0_13,
+            ["tesk.taskmaster.image.tag", "tesk.filer.image.tag"],
+            "to every host with an entry",
+        ),
+        (
+            (
+                *("--set", "tesk.taskmaster.image.tag=dev"),
+                *("--set", "tesk.filer.image.tag=0.13.0"),
+            ),
+            ["tesk.filer.image.tag"],
+            "to every host with an entry",
+        ),
+        (
+            ("--set", "tesk.taskmaster.image.tag=v0.13.0@sha256:ab", *FILER_DEV),
+            ["tesk.taskmaster.image.tag"],
+            "to no host",
+        ),
+        (CORE_DEV, [], ""),
+        (CORE_0_14, [], ""),
+    ],
+)
+def test_notes_http_hosts_old_images(
+    tmp_path: Path, args: tuple[str, ...], keys: list[str], sent_to: str
+) -> None:
+    """The notes warn if `ftp.httpHosts` is set, but images are too old for it.
+
+    Releases up to 0.13.0 ignore it; other tags are assumed to support it. An
+    old filer sends the credentials everywhere, a newer one with an old
+    taskmaster, which doesn't pass on the hosts, nowhere.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+        args: Further `helm template` arguments (image tags).
+        keys: The keys of the old image tags that the warning names.
+        sent_to: Where the filer sends the credentials, as the warning says.
+    """
+    hosts = ("--set", "ftp.httpHosts={data.example.org}")
+    netrc = ("--set", "ftp.netrcSecret=netrc")
+    text = notes(*hosts, *netrc, *args, tmp_path=tmp_path)
+    if keys:
+        assert f"WARNING: ftp.httpHosts is set, but {' and '.join(keys)} " in text
+        assert sent_to in " ".join(text.split())
+    else:
+        assert "ftp.httpHosts is set" not in text
+    # Without the hosts, or without a `.netrc` file, there is nothing to say
+    assert "ftp.httpHosts is set" not in notes(*netrc, *args, tmp_path=tmp_path)
+    assert "ftp.httpHosts is set" not in notes(*hosts, *args, tmp_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("tag", "old"),
+    [
+        # Pre-releases, as tesk-core tags them, and as SemVer
+        ("0.13.0rc1", True),
+        ("v0.13.0b2", True),
+        ("0.13.0-rc.1", True),
+        ("0.13.0-alpha.1@sha256:ab", True),
+        ("0.12.0a1", True),
+        ("0.14.0rc1", False),
+        ("0.14.0-rc.1", False),
+        # Builds of later commits
+        ("dev", False),
+        ("latest", False),
+        ("sha-a92d1aba131810b25b8caaed8b57cf47c89e84f4", False),
+        ("0.13.0-5-ga92d1ab", False),
+        ("0.13.0-dev", False),
+        ("0.13.0-custom", False),
+    ],
+)
+def test_notes_http_hosts_tags(tmp_path: Path, tag: str, old: bool) -> None:
+    """Pre-releases count as their release, builds after a release as newer.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+        tag: The tag of the taskmaster and filer images.
+        old: Whether the images ignore `ftp.httpHosts`.
+    """
+    text = notes(
+        *("--set", "ftp.httpHosts={data.example.org}"),
+        *("--set", "ftp.netrcSecret=netrc"),
+        *("--set", f"tesk.taskmaster.image.tag={tag}"),
+        *("--set", f"tesk.filer.image.tag={tag}"),
+        tmp_path=tmp_path,
+    )
+    assert ("WARNING: ftp.httpHosts is set, but" in text) is old
 
 
 def test_ftp_secret() -> None:
@@ -5005,9 +5304,9 @@ def _names(manifests: list[Manifest]) -> set[tuple[str, str]]:
     return {(m["kind"], m["metadata"]["name"]) for m in manifests}
 
 
-# Objects whose names are fixed, as others read them by name: the filer
-# mounts the secret `aws-secret`, and tasks reach the host's FTP server as
-# `ftp`
+# Objects whose names are fixed, as others read them by name: taskmasters
+# mount the secret `aws-secret` into the filers (#368), and tasks reach the
+# host's FTP server as `ftp`
 FIXED_NAMES = {("Secret", "aws-secret"), ("Service", "ftp"), ("Endpoints", "ftp")}
 
 
@@ -5572,7 +5871,7 @@ SECONDS = {
 @pytest.mark.parametrize("key", list(SECONDS))
 @pytest.mark.parametrize(
     "args",
-    [(), ("--set", "{}="), ("--set", "{}=null"), ("--set-string", "{}=")],
+    [("--set", "{}="), ("--set", "{}=null"), ("--set-string", "{}=")],
 )
 def test_seconds_unset(key: str, args: tuple[str, ...]) -> None:
     """Unset or empty, the taskmasters get no variable (keep, wait forever).
@@ -5583,6 +5882,46 @@ def test_seconds_unset(key: str, args: tuple[str, ...]) -> None:
     """
     variables = env(render(*(arg.format(f"tesk.{key}") for arg in args)))
     assert SECONDS[key] not in variables
+
+
+def test_max_queue_seconds_default() -> None:
+    """By default, pods wait forever for a node: the taskmasters get no limit."""
+    assert SECONDS["maxQueueSeconds"] not in env(render())
+
+
+def test_task_ttl_default() -> None:
+    """By default, finished tasks are deleted after 7 days (#366).
+
+    Without a TTL, nothing deletes the jobs of finished tasks, and their
+    pods and PVCs fill the namespace's storage.
+    """
+    assert VALUES["tesk"]["taskTtlSeconds"] == 7 * 24 * 60 * 60
+    assert env(render())[SECONDS["taskTtlSeconds"]] == "604800"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # An upgrade with values files that don't set the TTL gets the default
+        ("tesk:\n  maxQueueSeconds: 3600\n", "604800"),
+        # Empty or null in a values file keeps finished tasks, as before
+        ('tesk:\n  taskTtlSeconds: ""\n', None),
+        ("tesk:\n  taskTtlSeconds: null\n", None),
+        ("tesk:\n  taskTtlSeconds:\n", None),
+    ],
+)
+def test_task_ttl_values_file(tmp_path: Path, text: str, expected: str | None) -> None:
+    """A values file without the TTL gets the default; empty or null disables it.
+
+    Args:
+        tmp_path: A directory for the values file.
+        text: The values file.
+        expected: The value of the variable; None if the variable is unset.
+    """
+    values = tmp_path / "values.yaml"
+    values.write_text(text)
+    variables = env(render("-f", str(values)))
+    assert variables.get(SECONDS["taskTtlSeconds"]) == expected
 
 
 @pytest.mark.parametrize(
@@ -5744,6 +6083,19 @@ def test_notes_seconds_old_taskmaster(
     if key == "taskTtlSeconds":
         assert "but tesk-api" not in text
     assert f"tesk.{key} is set" not in notes(tmp_path=tmp_path)
+
+
+def test_notes_task_ttl_default_old_taskmaster(tmp_path: Path) -> None:
+    """The default TTL warns with old taskmasters too, which ignore it.
+
+    Args:
+        tmp_path: A directory for a copy of the chart.
+    """
+    text = notes(
+        "--set", "tesk.taskmaster.image.tag=v0.10.6", *FILER_DEV, tmp_path=tmp_path
+    )
+    assert "tesk.taskTtlSeconds is set, but tesk.taskmaster.image.tag" in text
+    assert "tesk.maxQueueSeconds is set" not in text
 
 
 @pytest.mark.parametrize(
